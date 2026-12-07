@@ -1,0 +1,194 @@
+{
+  "page": {
+    "title": "Video",
+    "subtitle": "Créez des clips vidéo à partir d'un prompt, en local",
+    "loading": "Préparation en cours…"
+  },
+  "model": {
+    "select": "Sélectionner un modèle vidéo",
+    "startingToast": "Démarrage du modèle vidéo…",
+    "stoppingToast": "Arrêt du modèle vidéo…",
+    "noneInCatalog": "Aucun modèle vidéo n'est répertorié pour ce moteur."
+  },
+  "setup": {
+    "model": {
+      "title": "Choisissez un modèle vidéo",
+      "description": "Nous avons choisi la meilleure version de chaque modèle pour cet ordinateur."
+    },
+    "card": {
+      "title": "Créez des vidéos avec l'IA locale",
+      "description": "Transformez un texte ou une image en vidéo directement sur votre ordinateur. Pour commencer, installez le moteur multimédia, puis téléchargez un modèle.",
+      "engine": "Installer le moteur multimédia",
+      "downloadModel": "Télécharger le modèle"
+    }
+  },
+  "form": {
+    "title": "Créer des vidéos",
+    "hint": "Générez un court clip à partir d'un prompt",
+    "prompt": "Prompt",
+    "promptPlaceholder": "Décrivez la scène et son mouvement…",
+    "negativePrompt": "Prompt négatif",
+    "negativePlaceholder": "Ce qu'il faut éviter…",
+    "negativeHint": "Ce dont le clip doit s'éloigner. Utilisé uniquement lorsque le guidage est supérieur à 1.",
+    "resolution": "Résolution",
+    "resolutionHint": "La taille de l'image. Chaque modèle propose les tailles sur lesquelles il a été entraîné.",
+    "portraitSuffix": " (portrait)",
+    "duration": "Durée",
+    "durationHint": "La durée de lecture du clip. Le nombre d'images suit la grille propre au modèle.",
+    "durationSeconds": "{{seconds}} s",
+    "durationFrames": "{{frames}} images",
+    "frameRate": "Fréquence d'images",
+    "frameRateHint": "Fixée par le modèle.",
+    "fps": "{{fps}} fps",
+    "steps": "Étapes",
+    "stepsHint": "Passes de débruitage. Plus il y en a, plus c'est lent, et dépasser la valeur par défaut du modèle aide rarement.",
+    "guidance": "Guidage",
+    "guidanceHint": "Le degré de respect du prompt. Plus la valeur est élevée, plus il est strict et lent à converger.",
+    "distilledGuidance": "Guidage distillé",
+    "distilledGuidanceHint": "Intensité du guidage distillé pour les modèles qui le proposent.",
+    "reset": "Réinitialiser",
+    "resetHint": "Rétablit les paramètres par défaut du modèle. Le prompt est conservé.",
+    "advanced": "Paramètres avancés",
+    "disabled": {
+      "noEngine": "Installez d'abord le moteur multimédia.",
+      "noModel": "Téléchargez d'abord un modèle vidéo.",
+      "modelLoading": "Le modèle est encore en cours de chargement.",
+      "emptyPrompt": "Écrivez d'abord un prompt.",
+      "busy": "Une génération est déjà en cours.",
+      "noSource": "Choisissez d'abord la première image.",
+      "unsupportedWorkflow": "Ce modèle ne prend pas en charge ce mode."
+    }
+  },
+  "workflow": {
+    "choose": "Mode",
+    "imageToVideo": {
+      "title": "Image vers vidéo",
+      "hint": "Animez une image fixe"
+    },
+    "soon": "Bientôt"
+  },
+  "estimate": {
+    "duration": "Durée : {{range}}",
+    "tight": "mémoire juste",
+    "exceeds": "Nécessite ~{{required}} Go de mémoire, {{available}} Go disponibles.",
+    "exceedsAdvice": "Réduisez la résolution ou la durée, ou choisissez un modèle plus petit.",
+    "historyShort": "d'après les générations passées",
+    "history": "Estimé d'après vos générations passées sur cet ordinateur",
+    "units": {
+      "s": "s",
+      "min": "min",
+      "h": "h"
+    }
+  },
+  "confirmExceeds": {
+    "title": "Ce clip ne tient pas en mémoire",
+    "body": "La génération débordera dans le swap : l'ordinateur ralentira et le clip peut prendre des heures. Vous pouvez l'arrêter à tout moment.",
+    "confirm": "Générer quand même"
+  },
+  "progress": {
+    "generatingVideo": "Génération de la vidéo",
+    "finalizingVideo": "Encodage de la vidéo…",
+    "step": "Étape {{step}}/{{total}}",
+    "elapsed": "{{seconds}} s",
+    "phase": {
+      "queued": "En file d'attente",
+      "encoding": "Encodage du prompt…",
+      "sampling": "Échantillonnage…",
+      "decoding": "Décodage des images…",
+      "postprocessing": "Encodage de la vidéo…",
+      "saving": "Enregistrement dans la galerie…",
+      "generating": "Démarrage…",
+      "completed": "Terminé",
+      "failed": "Échec",
+      "cancelled": "Annulé"
+    },
+    "remaining": "encore {{duration}}",
+    "slowdown": {
+      "title": "La génération a fortement ralenti",
+      "body": "La mémoire manque probablement. Une résolution plus basse ou un clip plus court iront plus vite.",
+      "stop": "Arrêter"
+    }
+  },
+  "gallery": {
+    "title": "Galerie",
+    "selectedCount": "Sélection : {{count}}",
+    "loadMore": "Charger plus",
+    "tileLabel": "Vidéo {{size}}, {{seconds}} s",
+    "empty": {
+      "title": "Aucune vidéo pour le moment",
+      "description": "Vos clips apparaissent ici avec leurs paramètres."
+    },
+    "emptyNoModel": "Sélectionnez un modèle vidéo pour commencer."
+  },
+  "viewer": {
+    "empty": "Sélectionnez une vidéo pour la lire ici.",
+    "recipe": "Détails",
+    "saveAs": "Enregistrer sous…",
+    "reveal": "Afficher dans le dossier",
+    "delete": "Supprimer",
+    "deleteCount": "Supprimer {{count}}",
+    "previous": "Vidéo précédente",
+    "next": "Vidéo suivante",
+    "restore": "Restaurer ces paramètres",
+    "restoreAndLoad": "Restaurer les paramètres et changer de modèle",
+    "restored": "Paramètres restaurés dans le formulaire.",
+    "loadOffer": "Cette vidéo a été créée avec un autre modèle. Le charger maintenant ?",
+    "copyPrompt": "Copier le prompt",
+    "promptCopied": "Prompt copié",
+    "saved": "Vidéo enregistrée.",
+    "saveFailed": "Impossible d'enregistrer la vidéo",
+    "revealFailed": "Impossible d'ouvrir le dossier",
+    "playbackUnsupported": "Ce clip ne peut pas être lu ici.",
+    "openInPlayer": "Ouvrir dans le lecteur",
+    "play": "Lire",
+    "openFailed": "Impossible d'ouvrir la vidéo",
+    "details": {
+      "model": "Modèle",
+      "size": "Taille",
+      "frames": "Images",
+      "framesValue": "{{frames}} @ {{fps}} fps",
+      "duration": "Durée",
+      "seconds": "{{seconds}} s",
+      "steps": "Étapes",
+      "cfg": "CFG",
+      "guidance": "Guidage",
+      "seed": "Graine",
+      "sampler": "Échantillonneur",
+      "engine": "Moteur",
+      "took": "Temps de génération"
+    }
+  },
+  "delete": {
+    "title": "Supprimer {{count}} vidéos ?",
+    "titleOne": "Supprimer cette vidéo ?",
+    "description": "Les fichiers sont supprimés du dossier des vidéos. Cette action est irréversible.",
+    "confirm": "Supprimer",
+    "failed": "Impossible de supprimer les vidéos"
+  },
+  "errors": {
+    "actions": {
+      "reduceSize": "Essayer la plus petite taille"
+    },
+    "OUT_OF_MEMORY": {
+      "title": "Mémoire insuffisante pour ce clip",
+      "body": "{{frames}} images en {{size}} ({{seconds}} s) ne tiennent pas en mémoire. Une durée plus courte ou une taille plus petite résout généralement le problème."
+    },
+    "INTERNAL": {
+      "title": "Le moteur multimédia a échoué",
+      "body": "Le moteur s'est arrêté sans produire de clip. Les détails figurent dans le journal de l'application."
+    }
+  },
+  "notifications": {
+    "readyTitle": "Vidéo prête",
+    "readyBody": "Votre clip est dans la galerie."
+  },
+  "download": {
+    "finishingModel": "Vérification du modèle vidéo",
+    "modelReady": "Le modèle vidéo est prêt"
+  },
+  "remote": {
+    "seconds": "{{seconds}} s",
+    "audio": "Son",
+    "firstFrame": "Première image"
+  }
+}

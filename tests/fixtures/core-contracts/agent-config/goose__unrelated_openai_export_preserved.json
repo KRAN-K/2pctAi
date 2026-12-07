@@ -1,0 +1,24 @@
+{
+  "comparator": "agent-config-files",
+  "expected": {
+    "files": {
+      ".zshenv": "export OPENAI_API_KEY='sk-user-owned'\nexport EDITOR=nvim\n"
+    },
+    "ok": true
+  },
+  "input": {
+    "agent": "goose",
+    "api_key": "sk-atomic-fixture-key",
+    "api_url": "http://127.0.0.1:1337",
+    "model": "AtomicChat/Qwen3.5-9B-GGUF",
+    "seed_files": {
+      ".zshenv": "export OPENAI_API_KEY='sk-user-owned'\nexport EDITOR=nvim\n"
+    },
+    "shell": "/bin/zsh"
+  },
+  "name": "goose__unrelated_openai_export_preserved",
+  "source": {
+    "commit": "344cc5a42",
+    "file": "src-tauri/src/core/system/opencode_family.rs"
+  }
+}

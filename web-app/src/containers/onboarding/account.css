@@ -1,0 +1,225 @@
+/* Tailwind's layer order, stated first: this file can load before index.css,
+ * and a layer it used first would otherwise come before `base`. */
+@layer theme, base, components, utilities;
+
+@layer components {
+  .ob-account-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(290px, 360px) minmax(0, 1fr);
+    grid-template-areas: 'remote panel everywhere';
+    gap: clamp(16px, 3vw, 40px);
+    align-items: center;
+    padding-block: clamp(16px, 5vh, 56px);
+  }
+  .ob-account-panel {
+    grid-area: panel;
+    min-width: 0;
+    padding: clamp(20px, 3vw, 32px);
+    border: 1px solid var(--ob-surface-line);
+    border-radius: 20px;
+    background: var(--ob-surface);
+    text-align: center;
+  }
+  .ob-shell .ob-account-panel h1 {
+    font-size: calc(var(--font-size-base) * 1.875);
+    margin-bottom: 24px;
+  }
+  .ob-account-panel .ob-actions {
+    justify-content: center;
+    margin-top: 8px;
+  }
+  .ob-account-remote {
+    grid-area: remote;
+  }
+  .ob-account-everywhere {
+    grid-area: everywhere;
+  }
+  .ob-account-note {
+    min-width: 0;
+    max-width: 200px;
+    justify-self: center;
+  }
+  .ob-account-note svg {
+    width: 22px;
+    height: 22px;
+    color: var(--ob-icon-text);
+    margin-bottom: 10px;
+  }
+  .ob-shell .ob-account-note h2 {
+    font-size: calc(var(--font-size-base) * 0.875);
+    margin: 0 0 5px;
+  }
+  .ob-account-note p {
+    font-size: calc(var(--font-size-base) * 0.8125);
+    color: var(--ob-muted);
+  }
+  .ob-account-methods {
+    display: grid;
+    gap: 12px;
+  }
+  .ob-account-waiting {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: max(44px, calc(var(--font-size-base) * 2.5));
+    padding: 0 8px 0 14px;
+    border: 1px solid var(--ob-surface-line);
+    border-radius: 25px;
+    color: var(--ob-text);
+    font-size: calc(var(--font-size-base) * 0.8125);
+  }
+  .ob-account-waiting > svg {
+    width: 16px;
+    height: 16px;
+    color: var(--ob-muted);
+  }
+  .ob-account-waiting .ob-text {
+    padding: 8px 10px;
+  }
+  .ob-account-methods .ob-account-email-choice {
+    min-height: max(44px, calc(var(--font-size-base) * 2.5));
+  }
+  .ob-account-field {
+    display: grid;
+    gap: 10px;
+  }
+  .ob-account-field input {
+    flex: 1;
+    min-width: 0;
+    min-height: max(44px, calc(var(--font-size-base) * 2.5));
+    padding: 0 13px;
+    border: 1px solid var(--ob-surface-line);
+    border-radius: 9px;
+    background: var(--ob-bg);
+    color: var(--ob-text);
+    font-size: calc(var(--font-size-base) * 0.8125);
+  }
+  .ob-account-field input[aria-invalid='true'] {
+    border-color: var(--ob-warn-line);
+  }
+  #ob-account-code {
+    text-align: center;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.3em;
+  }
+  .ob-account-field .ob-primary {
+    min-height: max(44px, calc(var(--font-size-base) * 2.5));
+  }
+  .ob-account-field .ob-primary > svg {
+    width: 15px;
+    height: 15px;
+  }
+  .ob-account-email-form {
+    width: min(100%, 270px);
+    margin-inline: auto;
+    text-align: start;
+  }
+  .ob-account-email-form label {
+    color: var(--ob-muted);
+    font-size: calc(var(--font-size-base) * 0.8125);
+  }
+  .ob-account-email-form input,
+  .ob-account-email-form .ob-primary {
+    width: 100%;
+    min-height: max(40px, calc(var(--font-size-base) * 2.25));
+    padding-block: 6px;
+    border-radius: 10px;
+  }
+  .ob-account-email-form input:focus-visible {
+    outline-offset: 0;
+  }
+  .ob-account-code label {
+    overflow-wrap: anywhere;
+    display: block;
+    margin-bottom: 12px;
+    color: var(--ob-text);
+    font-size: calc(var(--font-size-base) * 0.875);
+  }
+  .ob-account-links > :last-child {
+    margin-inline-start: auto;
+  }
+  .ob-account-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    margin-top: 6px;
+  }
+  .ob-account-sign-in small {
+    display: block;
+    min-height: 1.5em;
+    margin-top: 8px;
+    color: var(--ob-tag-text);
+    font-size: calc(var(--font-size-base) * 0.75);
+    line-height: 1.5;
+  }
+  .ob-account-sign-in small.is-error {
+    color: var(--ob-warn);
+  }
+
+  .ob-account-ready {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    max-width: 540px;
+    flex-wrap: wrap;
+    text-align: start;
+    padding: 16px 18px;
+    border: 1px solid var(--ob-selected-line);
+    border-radius: 12px;
+    background: var(--ob-selected);
+  }
+  .ob-account-who {
+    flex: 1;
+    min-width: 0;
+  }
+  .ob-account-who strong,
+  .ob-account-who small {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ob-account-who strong {
+    font-weight: 550;
+  }
+  .ob-account-who small {
+    margin-top: 2px;
+    color: var(--ob-muted);
+    font-size: calc(var(--font-size-base) * 0.75);
+  }
+  .ob-account-ready .ob-granted {
+    flex-shrink: 0;
+    min-height: 0;
+    padding: 6px 12px;
+    background: var(--ob-tag);
+    color: var(--ob-tag-text);
+  }
+  .ob-account-ready .ob-granted > svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+
+@media (max-width: 740px) {
+  .ob-account-layout {
+    max-width: 440px;
+    margin-inline: auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: 'panel panel' 'remote everywhere';
+  }
+  .ob-account-panel {
+    width: 100%;
+    max-width: 360px;
+    justify-self: center;
+  }
+}
+@media (max-width: 420px) {
+  .ob-account-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'panel' 'remote' 'everywhere';
+  }
+  .ob-account-note {
+    max-width: 100%;
+  }
+}

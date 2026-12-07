@@ -1,0 +1,2874 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version number (e.g. 1.1.37)"
+        required: true
+        default: "0.0.0-test"
+      build_macos:
+        description: "Build macOS"
+        type: boolean
+        default: false
+      build_windows:
+        description: "Build Windows (temporarily disabled)"
+        type: boolean
+        default: false
+      build_windows_arm64:
+        description: "Build Windows ARM64 (NSIS)"
+        type: boolean
+        default: false
+      build_windows_msstore:
+        description: "Also bundle the Microsoft Store installer (x64, offline WebView2); tag pushes always do"
+        type: boolean
+        default: false
+      build_linux:
+        description: "Build Linux x86_64 (AppImage)"
+        type: boolean
+        default: false
+      build_linux_arm64:
+        description: "Build Linux ARM64 (AppImage)"
+        type: boolean
+        default: false
+      sdcpp_manifest_url:
+        description: "Test builds only: sd.cpp manifest URL (e.g. atomic-chat-conf backends/sdcpp-manifest.staging.json); empty = the live one"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+# One run per release tag at a time: two runs of the same tag would both write
+# assets and latest.json into one draft. A second run waits for the first.
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  # Read by the web build (web-app/src/services/diffusion/install.ts). Empty
+  # on tag pushes and by default, which the installer treats as "use the live
+  # manifest", so a release build can never ship pointing at staging.
+  VITE_SDCPP_MANIFEST_URL: ${{ inputs.sdcpp_manifest_url }}
+  # One Rust for the release, its gates and warm-cache.yml: rustc's version is
+  # part of every Rust cache key, so a floating `stable` that moved between the
+  # nightly warm-up and a release would leave the release with a cold cache.
+  # Bump it here and in warm-cache.yml together, then run warm-cache.yml.
+  ATOMIC_RUST_TOOLCHAIN: "1.99.0"
+
+jobs:
+  create-draft-release:
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create_release.outputs.id }}
+      release_url: ${{ steps.create_release.outputs.url }}
+      version: ${{ steps.get_version.outputs.version }}
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - name: Extract version from tag
+        id: get_version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create Draft Release
+        id: create_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
+          name: "Atomic Chat v${{ steps.get_version.outputs.version }}"
+          draft: true
+          prerelease: ${{ github.event_name == 'workflow_dispatch' }}
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Telegram notifications are skipped while the TELEGRAM_* secrets are unset and never fail the release.
+      - name: Notify Telegram that the release started
+        if: env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
+        continue-on-error: true
+        env:
+          VERSION: ${{ steps.get_version.outputs.version }}
+          RELEASE_URL: ${{ steps.create_release.outputs.url }}
+          BUILD_MACOS: ${{ github.event_name == 'push' || inputs.build_macos }}
+          BUILD_WINDOWS: ${{ github.event_name == 'push' || inputs.build_windows }}
+          BUILD_WINDOWS_ARM64: ${{ github.event_name == 'push' || inputs.build_windows_arm64 }}
+          BUILD_LINUX: ${{ github.event_name == 'push' || inputs.build_linux }}
+          BUILD_LINUX_ARM64: ${{ github.event_name == 'push' || inputs.build_linux_arm64 }}
+        run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          platforms=""
+          [ "$BUILD_MACOS" = true ] && platforms="$platforms macOS"
+          [ "$BUILD_WINDOWS" = true ] && platforms="$platforms Windows"
+          [ "$BUILD_WINDOWS_ARM64" = true ] && platforms="$platforms Windows-ARM64"
+          [ "$BUILD_LINUX" = true ] && platforms="$platforms Linux"
+          [ "$BUILD_LINUX_ARM64" = true ] && platforms="$platforms Linux-ARM64"
+          kind="релиз"
+          [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && kind="prerelease, ручной запуск"
+          text="$(printf '%s\n' \
+            "🚀 <b>Atomic Chat v$VERSION</b>: сборка поставлена ($kind)" \
+            "Платформы:${platforms:- нет}" \
+            "Ref: <code>$GITHUB_REF_NAME</code> (<code>${GITHUB_SHA:0:7}</code>)" \
+            "Запустил: $GITHUB_ACTOR" \
+            "<a href=\"$run_url\">Билд</a> · <a href=\"$RELEASE_URL\">Draft-релиз</a>")"
+          curl -fsS -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" \
+            --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \
+            --data-urlencode "text=$text" \
+            -d parse_mode=HTML -d disable_web_page_preview=true > /dev/null
+
+  # ──────────────────────────────────────────────────────────────
+  # Polished release notes (LLM-generated from git log between tags)
+  # On failure: warning only — default GitHub-generated notes remain.
+  # ──────────────────────────────────────────────────────────────
+  enrich-release-notes:
+    needs: create-draft-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (full history + tags)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve previous published release tag
+        id: prev
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CURR_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
+        run: |
+          set +e
+          PREV_TAG=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name 2>/dev/null)
+          set -e
+          if [ -z "$PREV_TAG" ] || [ "$PREV_TAG" = "null" ] || [ "$PREV_TAG" = "$CURR_TAG" ]; then
+            echo "No previous published release found (or equals current tag); will fall back to git history"
+            PREV_TAG=""
+          fi
+          echo "Previous published release: ${PREV_TAG:-<none>}"
+          echo "prev_tag=$PREV_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Generate release notes via AI/ML API
+        id: gen
+        env:
+          AIMLAPI_API_KEY: ${{ secrets.AIMLAPI_API_KEY }}
+          RELEASE_NOTES_MODEL: ${{ vars.RELEASE_NOTES_MODEL || 'z-ai/glm-5.3-flash' }}
+          CURR_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
+          # A manual run's draft has no git tag yet: end the range at this run's commit.
+          CURR_REF: ${{ github.sha }}
+          PREV_TAG: ${{ steps.prev.outputs.prev_tag }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          python3 scripts/release-notes/generate.py > /tmp/release-notes.md
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ] || [ ! -s /tmp/release-notes.md ]; then
+            echo "::warning::LLM release notes generation failed (rc=$rc); keeping default GitHub-generated notes"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "===== Generated notes ====="
+          cat /tmp/release-notes.md
+          echo "==========================="
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Update draft release body
+        if: steps.gen.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
+        run: |
+          # The GitHub API occasionally returns a transient 401 for
+          # GITHUB_TOKEN requests, so retry a few times. Applying the polished
+          # notes is best-effort: the default GitHub-generated notes already
+          # exist, so a persistent failure is a warning, never a job failure
+          # (per this job's "on failure: warning only" contract).
+          for attempt in 1 2 3 4 5; do
+            if gh release edit "$TAG" --notes-file /tmp/release-notes.md; then
+              echo "Release notes applied (attempt ${attempt})."
+              exit 0
+            fi
+            echo "::warning::gh release edit failed (attempt ${attempt}); retrying in $((attempt * 5))s"
+            sleep $((attempt * 5))
+          done
+          echo "::warning::Could not update the release body after retries; keeping default GitHub-generated notes"
+
+  # ──────────────────────────────────────────────────────────────
+  # Gates  (Rust + Vitest checks beside the builds, not in front of them)
+  # ──────────────────────────────────────────────────────────────
+  # Each gate compiles the crate's tests against inert stub resources
+  # (`make stub-resources` and a one-line web-app/dist), so it needs none of
+  # the downloads, signing or web build of a release build and starts at once.
+  # A build does not wait for its gate; its upload-* job does, so the
+  # installers of a platform whose gate failed never reach the draft or
+  # latest.json. The cargo flags are the release build's own — default
+  # features plus test-tauri — not `make test-rust`'s --no-default-features,
+  # which drops tauri/custom-protocol. Several filters after `--` select the
+  # union of their tests, in one compile.
+  gate-macos:
+    if: github.event_name == 'push' || inputs.build_macos
+    # A standard runner on the image macos-latest-xlarge runs too.
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      # Line tables still locate a test panic, and keep the cached test
+      # profile small. warm-cache.yml compiles it with the same values: they
+      # are part of the Rust cache key.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      # The generated icons are not there; the tracked PNG serves as the
+      # window icon the build script embeds.
+      TAURI_CONFIG: '{"bundle":{"icon":["icons/icon.png"]}}'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.ATOMIC_RUST_TOOLCHAIN }}
+
+      - name: Set Xcode version
+        run: |
+          if [ -d "/Applications/Xcode_26.2.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+          elif [ -d "/Applications/Xcode_26.1.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_26.1.app/Contents/Developer
+          else
+            sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          fi
+          swift --version
+
+      - name: Rust cache
+        id: rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: gate-macos
+          # warm-cache.yml writes it on main; a gate only reads.
+          save-if: false
+
+      - name: Stub the bundled resources
+        run: |
+          make stub-resources
+          mkdir -p web-app/dist
+          [ -e web-app/dist/index.html ] || printf '<!doctype html>\n' > web-app/dist/index.html
+
+      - name: Gate atomic-core lock identity (macOS)
+        timeout-minutes: 30
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --lib --features test-tauri -- \
+            core::atomic_core::lock::tests::
+
+      - name: Build summary
+        if: always()
+        uses: ./.github/actions/build-summary
+        with:
+          rust-cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+
+  gate-windows:
+    if: github.event_name == 'push' || inputs.build_windows
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      # See gate-macos.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.ATOMIC_RUST_TOOLCHAIN }}
+
+      - name: Rust cache
+        id: rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: gate-windows
+          save-if: false
+
+      - name: Configure Yarn
+        run: |
+          corepack enable
+          corepack prepare yarn@4.5.3 --activate
+          yarn config set -H enableImmutableInstalls false
+
+      # Yarn 4 keeps packages in its global cache, which `cacheFolder`
+      # resolves to (not .yarn/cache). warm-cache.yml saves it on main.
+      - name: Locate the Yarn cache
+        id: yarn-cache
+        shell: bash
+        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Yarn cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.yarn-cache.outputs.dir }}
+          key: yarn-v1-${{ runner.os }}-${{ runner.arch }}-4.5.3-${{ hashFiles('.yarnrc.yml', 'yarn.lock', 'extensions/yarn.lock', 'src-tauri/plugins/yarn.lock') }}
+          restore-keys: yarn-v1-${{ runner.os }}-${{ runner.arch }}-4.5.3-
+
+      # Vitest needs the root workspace installed, and the Windows build
+      # script needs icons/icon.ico, which `tauri icon` generates.
+      - name: Install dependencies and generate icons
+        run: |
+          yarn install
+          yarn build:icon
+
+      - name: Stub the bundled resources
+        shell: bash
+        run: |
+          pwsh -NoProfile -File scripts/stub-tauri-resources.ps1
+          mkdir -p web-app/dist
+          [ -e web-app/dist/index.html ] || printf '<!doctype html>\n' > web-app/dist/index.html
+
+      # `shell: bash` (-e -o pipefail) makes a cargo test failure fail the
+      # step — the default pwsh shell only reports the last command's exit
+      # code. The UAC executor of the TensorRT-LLM host step and its request
+      # folder ACL (`host_step_windows`), and the models root in the WSL
+      # distribution (`\\wsl.localhost\…` paths, MAX_PATH), only compile or
+      # run on Windows.
+      - name: Gate Agent and TensorRT-LLM checks (Windows)
+        timeout-minutes: 35
+        shell: bash
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --lib --features test-tauri -- \
+            core::atomic_core::lock::tests:: \
+            core::pi_agent:: \
+            core::workspace_files:: \
+            core::mcp::keyless_web:: \
+            core::skills:: \
+            core::atomic_core::host_step \
+            core::filesystem::model_roots \
+            core::downloads::disk
+          yarn workspace @janhq/web-app vitest --run src/lib/agent-path.test.ts src/lib/agent-file-links.test.ts src/stores/workspace-preview-store.test.ts
+
+      - name: Build summary
+        if: always()
+        uses: ./.github/actions/build-summary
+        with:
+          rust-cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+
+  gate-linux:
+    if: github.event_name == 'push' || inputs.build_linux
+    # The release build's image, for the same system libraries.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    env:
+      # See gate-macos.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      TAURI_CONFIG: '{"bundle":{"icon":["icons/icon.png"]}}'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.ATOMIC_RUST_TOOLCHAIN }}
+
+      - name: Rust cache
+        id: rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: gate-linux
+          save-if: false
+
+      - name: Install Linux system dependencies
+        # The WebKitGTK 4.1 stack the crate links against; see build-linux-x64.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libgtk-3-dev \
+            libglib2.0-dev \
+            libsoup-3.0-dev \
+            libwebkit2gtk-4.1-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libasound2-dev \
+            pkg-config
+
+      - name: Stub the bundled resources
+        run: |
+          make stub-resources
+          mkdir -p web-app/dist
+          [ -e web-app/dist/index.html ] || printf '<!doctype html>\n' > web-app/dist/index.html
+
+      - name: Gate Agent checks (Linux)
+        timeout-minutes: 30
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --lib --features test-tauri -- \
+            core::atomic_core::lock::tests:: \
+            core::pi_agent:: \
+            core::workspace_files:: \
+            core::mcp::keyless_web:: \
+            core::skills::
+
+      - name: Build summary
+        if: always()
+        uses: ./.github/actions/build-summary
+        with:
+          rust-cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+
+  # ──────────────────────────────────────────────────────────────
+  # macOS  (universal binary — arm64 + x86_64)
+  # ──────────────────────────────────────────────────────────────
+  build-macos:
+    if: github.event_name == 'push' || inputs.build_macos
+    runs-on: macos-latest-xlarge
+    timeout-minutes: 75
+    needs: create-draft-release
+    outputs:
+      # The installers go to upload-macos as this artifact; it uploads them to
+      # the draft once gate-macos has passed too.
+      artifact: release-macos
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.ATOMIC_RUST_TOOLCHAIN }}
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+
+      - name: Install jq
+        run: brew install jq
+
+      - name: Install Python dependencies
+        run: pip3 install --break-system-packages Pillow
+
+      - name: Set Xcode version
+        run: |
+          if [ -d "/Applications/Xcode_26.2.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+          elif [ -d "/Applications/Xcode_26.1.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_26.1.app/Contents/Developer
+          else
+            sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          fi
+          swift --version
+
+      # Releases are tag pushes, and an Actions cache written under
+      # `refs/tags/vX.Y.Z` is readable only by that same tag, so a release
+      # only reads: warm-cache.yml writes this key on main (on a standard
+      # macOS runner of the same image), where every branch and tag can read
+      # it. Before cargo's first call, which is `tauri build`.
+      - name: Rust cache
+        id: rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: release-macos
+          save-if: false
+
+      - name: Update version in project files
+        env:
+          NEW_VERSION: ${{ needs.create-draft-release.outputs.version }}
+        run: |
+          jq --arg v "$NEW_VERSION" \
+            '.version = $v | .bundle.createUpdaterArtifacts = true' \
+            src-tauri/tauri.conf.json > /tmp/tauri.conf.json
+          mv /tmp/tauri.conf.json src-tauri/tauri.conf.json
+
+          jq --arg v "$NEW_VERSION" '.version = $v' web-app/package.json > /tmp/package.json
+          mv /tmp/package.json web-app/package.json
+
+          node scripts/set-cargo-package-version.mjs src-tauri/Cargo.toml "$NEW_VERSION"
+
+      - name: Import code signing certificate
+        uses: apple-actions/import-codesign-certs@v2
+        with:
+          keychain: signing_temp
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+
+      - name: Select the Developer ID for resource and bundle signing
+        run: |
+          identity=$(security find-identity -v -p codesigning signing_temp.keychain |
+            awk -F '"' '$2 ~ /^Developer ID Application: / { print $2 }')
+          if [[ -z "$identity" || "$identity" == *$'\n'* ]]; then
+            echo "::error::Expected one valid Developer ID Application identity in the release keychain."
+            exit 1
+          fi
+          echo "APPLE_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      - name: Configure Yarn
+        run: |
+          corepack enable
+          corepack prepare yarn@4.5.3 --activate
+          yarn config set -H enableImmutableInstalls false
+
+      # Yarn 4 keeps packages in its global cache, which `cacheFolder`
+      # resolves to (not .yarn/cache). warm-cache.yml saves it on main.
+      - name: Locate the Yarn cache
+        id: yarn-cache
+        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Yarn cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.yarn-cache.outputs.dir }}
+          key: yarn-v1-${{ runner.os }}-${{ runner.arch }}-4.5.3-${{ hashFiles('.yarnrc.yml', 'yarn.lock', 'extensions/yarn.lock', 'src-tauri/plugins/yarn.lock') }}
+          restore-keys: yarn-v1-${{ runner.os }}-${{ runner.arch }}-4.5.3-
+
+      # The installer ships only upstream llama.cpp. The core installs MLX and
+      # the TurboQuant fork on demand (ADR 2026-10-27).
+      - name: Download upstream llama.cpp backend
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: make download-llamacpp-upstream-backend
+
+      - name: Install dependencies and build core
+        run: |
+          make install-and-build
+          make install-rust-targets
+
+      # The web bundle is built once, by `tauri build` itself
+      # (`beforeBuildCommand`) — see "Build app" below.
+      - name: Generate icons
+        run: yarn build:icon
+
+      - name: Restore DMG background after icon generation
+        run: |
+          mkdir -p src-tauri/icons/dmg
+          git checkout -- src-tauri/icons/dmg/background.png
+          echo "=== DMG background restored ==="
+          file src-tauri/icons/dmg/background.png
+          ls -la src-tauri/icons/dmg/background.png
+
+      - name: Prepare bundled binaries (sidecars, atomic-chat-core)
+        run: |
+          yarn copy:assets:tauri
+
+          echo "=== Pre-build DMG verification ==="
+          file src-tauri/icons/dmg/background.png
+          grep -A2 '"background"' src-tauri/tauri.macos.conf.json
+
+          yarn download:bin
+          node scripts/pi-smoke.mjs
+          yarn download:core
+          # The release targets universal-apple-darwin, so the Remote access
+          # sidecar has to be a real fat binary (download-bin.mjs lipo's the
+          # two verified slices). One architecture under the universal name
+          # would only surface on an Intel Mac, as "bad CPU type".
+          cloudflared_archs="$(lipo -archs src-tauri/resources/bin/cloudflared-universal-apple-darwin)"
+          echo "cloudflared universal sidecar architectures: ${cloudflared_archs}"
+          case " ${cloudflared_archs} " in *" x86_64 "*) ;; *) echo "::error::cloudflared sidecar lacks the x86_64 slice"; exit 1 ;; esac
+          case " ${cloudflared_archs} " in *" arm64 "*) ;; *) echo "::error::cloudflared sidecar lacks the arm64 slice"; exit 1 ;; esac
+          yarn build:foundation-models-server
+          # Signs the core pair with the imported Developer ID (hardened
+          # runtime + sidecar entitlements).
+          yarn build:cli
+
+      # The atomic-core lock identity gate runs beside this job: gate-macos.
+      - name: Build app (universal binary)
+        env:
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
+          # ATO-113: source-map generation + @sentry/vite-plugin push peak heap
+          # past Node's ~2GB default.
+          NODE_OPTIONS: "--max-old-space-size=8192"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          POSTHOG_KEY: ${{ secrets.POSTHOG_KEY }}
+          POSTHOG_HOST: ${{ secrets.POSTHOG_HOST }}
+          # ATO-113: bake the Rust desktop DSN (option_env!) + matching release.
+          SENTRY_DSN_DESKTOP: ${{ secrets.SENTRY_DSN_DESKTOP }}
+          # `tauri build` builds the web bundle itself (`beforeBuildCommand`,
+          # `IS_TAURI=true yarn build:web`), and that is the bundle that ships
+          # — the only web build in this job. So the frontend DSN (without it
+          # `initSentryFrontend()` bails and production sends no events) and
+          # the auth-token/org/project trio that arms @sentry/vite-plugin's
+          # source-map upload belong here: maps uploaded from any other build
+          # would not match the shipped JS.
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_ENVIRONMENT: production
+          SENTRY_RELEASE: ${{ github.sha }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT_FRONTEND: ${{ secrets.SENTRY_PROJECT_FRONTEND }}
+        run: |
+          # Universal macOS build + VOLNAME rename with the version + DMG re-sign/notarization
+          make build-mac
+
+      - name: Upload Rust debug files to Sentry (macOS)
+        continue-on-error: true
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT_DESKTOP: ${{ secrets.SENTRY_PROJECT_DESKTOP }}
+        run: |
+          if [ -z "$SENTRY_AUTH_TOKEN" ] || [ -z "$SENTRY_ORG" ] || [ -z "$SENTRY_PROJECT_DESKTOP" ]; then
+            echo "Sentry secrets absent — skipping debug-file upload."
+            exit 0
+          fi
+          # split-debuginfo=packed emits .dSYM bundles next to each per-arch
+          # binary; sentry-cli scans recursively and dedupes by debug-id.
+          npx @sentry/cli@^2 debug-files upload \
+            --org "$SENTRY_ORG" --project "$SENTRY_PROJECT_DESKTOP" \
+            src-tauri/target/aarch64-apple-darwin/release \
+            src-tauri/target/x86_64-apple-darwin/release
+
+      - name: Collect artifact metadata
+        id: metadata
+        env:
+          VERSION: ${{ needs.create-draft-release.outputs.version }}
+        run: |
+          cd src-tauri/target/universal-apple-darwin/release/bundle/macos
+
+          zip -r "atomic-chat-mac-universal-${VERSION}.zip" "Atomic Chat.app"
+
+          MAC_SIG=$(cat "Atomic Chat.app.tar.gz.sig")
+          TAR_NAME="Atomic Chat.app.tar.gz"
+          ZIP_NAME="atomic-chat-mac-universal-${VERSION}.zip"
+
+          echo "mac_sig=${MAC_SIG}" >> "$GITHUB_OUTPUT"
+          echo "tar_name=${TAR_NAME}" >> "$GITHUB_OUTPUT"
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
+
+          cd ../../bundle/dmg
+          DMG_NAME=$(ls *.dmg | head -1)
+          echo "dmg_name=${DMG_NAME}" >> "$GITHUB_OUTPUT"
+
+      # The draft gets these files from upload-macos, after gate-macos too
+      # has passed. The .sig never becomes an asset: its text goes into
+      # latest.json, as before.
+      - name: Stage the release files
+        env:
+          ZIP_NAME: ${{ steps.metadata.outputs.zip_name }}
+          DMG_NAME: ${{ steps.metadata.outputs.dmg_name }}
+          TAR_NAME: ${{ steps.metadata.outputs.tar_name }}
+        run: |
+          bundle=src-tauri/target/universal-apple-darwin/release/bundle
+          mkdir -p release-files
+          mv "$bundle/macos/$ZIP_NAME" "$bundle/dmg/$DMG_NAME" release-files/
+          cp "$bundle/macos/$TAR_NAME" "$bundle/macos/$TAR_NAME.sig" release-files/
+          ls -la release-files
+
+      - name: Hand the release files to upload-macos
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: release-files/
+          if-no-files-found: error
+          # Installers are already compressed; zipping them again only costs time.
+          compression-level: 0
+          retention-days: 3
+          # A re-run of this job replaces the files of the attempt before it.
+          overwrite: true
+
+      - name: Build summary
+        if: always()
+        uses: ./.github/actions/build-summary
+        with:
+          rust-cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+          files: |
+            src-tauri/target/universal-apple-darwin/release/Atomic-Chat
+            release-files/*
+
+  # ──────────────────────────────────────────────────────────────
+  # Windows  (x86_64 — NSIS + MSI, Azure Key Vault code signing)
+  # ──────────────────────────────────────────────────────────────
+  build-windows:
+    if: github.event_name == 'push' || inputs.build_windows
+    # Pinned to windows-2022, the image warm-cache.yml warms this job's Rust
+    # cache on.
+    runs-on: windows-2022
+    # A green run is ~40min. The ceiling exists so a hung step fails the job in
+    # an hour instead of running to GitHub's 6h default.
+    timeout-minutes: 75
+    needs: create-draft-release
+    # Signs through Azure Key Vault: the code signing app's OIDC federated
+    # credential is bound to this environment, which also holds the AZURE_*
+    # variables. Job-level permissions replace the workflow's; this job only
+    # reads the repository, and the OIDC token is what signs in to Azure.
+    environment: codesign
+    permissions:
+      contents: read
+      id-token: write
+    # Read by src-tauri/sign.ps1 and scripts/ci/get-keyvault-token.ps1, in this
+    # job's steps and inside `tauri build`.
+    env:
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_KEY_VAULT: ${{ vars.AZURE_KEY_VAULT }}
+      AZURE_CODESIGN_CERT: ${{ vars.AZURE_CODESIGN_CERT }}
+    outputs:
+      # The installers go to upload-windows as this artifact; it uploads them
+      # to the draft once gate-windows has passed too.
+      artifact: release-windows
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: pip install Pillow
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.ATOMIC_RUST_TOOLCHAIN }}
+
+      # Releases are tag pushes, and an Actions cache written under
+      # `refs/tags/vX.Y.Z` is readable only by that same tag, so a release
+      # only reads: warm-cache.yml writes this key on main, where every branch
+      # and tag can read it.
+      - name: Rust cache
+        id: rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: release-windows
+          save-if: false
+
+      - name: Install jq
+        uses: dcarbone/install-jq-action@v2.0.1
+
+      - name: Update version in project files
+        shell: bash
+        env:
+          NEW_VERSION: ${{ needs.create-draft-release.outputs.version }}
+        run: |
+          jq --arg v "$NEW_VERSION" \
+            '.version = $v | .bundle.createUpdaterArtifacts = true' \
+            src-tauri/tauri.conf.json > /tmp/tauri.conf.json
+          mv /tmp/tauri.conf.json src-tauri/tauri.conf.json
+
+          jq --arg v "$NEW_VERSION" '.version = $v' web-app/package.json > /tmp/package.json
+          mv /tmp/package.json web-app/package.json
+
+          node scripts/set-cargo-package-version.mjs src-tauri/Cargo.toml "$NEW_VERSION"
+
+      # ── Code signing setup (Azure Key Vault) ──────────────────
+      # The certificate's private key is non-exportable in Azure Key Vault:
+      # AzureSignTool hashes each file here and Key Vault signs the digest.
+      # src-tauri/sign.ps1 signs one file, with an access token it gets just in
+      # time from scripts/ci/get-keyvault-token.ps1 (GitHub OIDC, no stored
+      # secret): the bundler signs near the end of a long `tauri build`, after
+      # a token fetched up front could have expired.
+      - name: Install AzureSignTool
+        shell: pwsh
+        run: |
+          $maxAttempts = 5
+          for ($i = 1; $i -le $maxAttempts; $i++) {
+            dotnet tool install --global AzureSignTool --version 7.0.1
+            if ($LASTEXITCODE -eq 0) { break }
+            Write-Host "AzureSignTool install attempt $i/$maxAttempts failed"
+            if ($i -eq $maxAttempts) { throw "Could not install AzureSignTool" }
+            Start-Sleep -Seconds ($i * 10)
+          }
+          echo "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      # Signing goes through AzureSignTool; signtool only verifies (sign.ps1).
+      - name: Setup Windows SDK signtool
+        shell: pwsh
+        run: |
+          $signtoolPath = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" `
+            -Recurse -Filter "signtool.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*\x64\*" } |
+            Sort-Object { [version]($_.FullName -replace '.*\\(\d+\.\d+\.\d+\.\d+)\\.*', '$1') } -Descending |
+            Select-Object -First 1
+          if ($signtoolPath) {
+            Write-Host "Found signtool at: $($signtoolPath.DirectoryName)"
+            echo "$($signtoolPath.DirectoryName)" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          } else {
+            Write-Error "signtool.exe not found in Windows SDK"
+            exit 1
+          }
+
+      # Fails in the first minutes rather than after the build when the OIDC
+      # sign-in, the vault or the certificate is wrong. The token it fetches is
+      # cached for sign.ps1, and masked in the log from here on.
+      - name: Check access to the code signing certificate
+        shell: pwsh
+        run: |
+          $token = & ./scripts/ci/get-keyvault-token.ps1
+          Write-Host "::add-mask::$token"
+          $uri = "https://$($env:AZURE_KEY_VAULT).vault.azure.net/certificates/$($env:AZURE_CODESIGN_CERT)?api-version=7.4"
+          $bundle = Invoke-RestMethod -Uri $uri -Headers @{ Authorization = "Bearer $token" }
+          # Accept the DER bytes in base64 or base64url.
+          $cer = $bundle.cer.Replace('-', '+').Replace('_', '/')
+          $cer = $cer.PadRight($cer.Length + (4 - $cer.Length % 4) % 4, '=')
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($cer))
+          Write-Host "Certificate $($env:AZURE_CODESIGN_CERT) in $($env:AZURE_KEY_VAULT): $($cert.Subject)"
+          Write-Host "Thumbprint $($cert.Thumbprint), valid $($cert.NotBefore.ToString('u')) to $($cert.NotAfter.ToString('u')), enabled: $($bundle.attributes.enabled)"
+          if (-not $bundle.attributes.enabled) { throw "The code signing certificate is disabled in Key Vault" }
+          if ($cert.NotAfter -le (Get-Date)) { throw "The code signing certificate expired on $($cert.NotAfter.ToString('u'))" }
+          # The publisher "Verify every PE inside the Windows installers is signed" expects.
+          if ($cert.Subject -notmatch 'CN=AtomicMail Systems OU') { throw "Unexpected code signing certificate subject: $($cert.Subject)" }
+
+      # ── Build ─────────────────────────────────────────────────
+      - name: Configure Yarn
+        run: |
+          corepack enable
+          corepack prepare yarn@4.5.3 --activate
+          yarn config set -H enableImmutableInstalls false
+
+      # Yarn 4 keeps packages in its global cache, which `cacheFolder`
+      # resolves to (not .yarn/cache). warm-cache.yml saves it on main.
+      - name: Locate the Yarn cache
+        id: yarn-cache
+        shell: bash
+        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Yarn cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.yarn-cache.outputs.dir }}
+          key: yarn-v1-${{ runner.os }}-${{ runner.arch }}-4.5.3-${{ hashFiles('.yarnrc.yml', 'yarn.lock', 'extensions/yarn.lock', 'src-tauri/plugins/yarn.lock') }}
+          restore-keys: yarn-v1-${{ runner.os }}-${{ runner.arch }}-4.5.3-
+
+      - name: Install dependencies and build core
+        run: |
+          yarn install
+          yarn build:tauri:plugin:api
+          yarn build:core
+          yarn build:extensions
+
+      - name: Download binaries (bun, uv, cloudflared, MXC)
+        run: yarn download:bin
+
+      - name: Download the pinned atomic-chat-core release
+        run: yarn download:core
+
+      # The core pair ships as bundle resources. It is signed here, before
+      # bundling, with the script the bundler signs with (the bundler then
+      # finds it signed and leaves it alone), so that --verify-only can prove
+      # the signed binaries still run: Bun keeps the payload in a `.bun` PE
+      # section, which the appended Authenticode signature leaves intact.
+      - name: Sign and verify the embedded pi agent
+        shell: pwsh
+        run: |
+          $files = @(Get-Item src-tauri/resources/pi/pi.exe) + @(Get-ChildItem src-tauri/resources/pi/native -Recurse -Filter win32-platform.node)
+          if ($files.Count -lt 2) { throw "Missing pi native module" }
+          foreach ($file in $files) {
+            & ./src-tauri/sign.ps1 -Target $file.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Signing failed for $file" }
+          }
+          node scripts/download-bin.mjs --only=pi --verify-only
+          if ($LASTEXITCODE -ne 0) { throw "Signed pi failed verification" }
+          node scripts/pi-smoke.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Signed pi failed its RPC smoke test" }
+
+      - name: Sign the atomic-chat-core binaries
+        shell: pwsh
+        run: |
+          foreach ($name in @('atomic-chat-core.exe', 'atomic-chat-app-core.exe')) {
+            $path = "src-tauri\resources\bin\$name"
+            & ./src-tauri/sign.ps1 -Target $path
+            if ($LASTEXITCODE -ne 0) { throw "Signing failed for $path" }
+          }
+          node scripts/download-core.mjs --verify-only
+          if ($LASTEXITCODE -ne 0) { throw "A signed atomic-chat-core binary no longer runs" }
+
+      - name: Verify the cloudflared sidecar is Cloudflare's signed binary
+        # cloudflared ships inside our installer with Cloudflare's own
+        # Authenticode signature; we deliberately do not re-sign it (their
+        # certificate is the one SmartScreen and antivirus engines know).
+        # download-bin.mjs already pinned the sha256; this checks the other
+        # half of the supply chain: that the file is intact and was signed by
+        # Cloudflare. Any other status or signer fails the build.
+        shell: pwsh
+        run: |
+          $sidecar = 'src-tauri/resources/bin/cloudflared-x86_64-pc-windows-msvc.exe'
+          if (-not (Test-Path $sidecar)) {
+            Write-Host "::error::$sidecar not found after yarn download:bin."
+            exit 1
+          }
+          $signature = Get-AuthenticodeSignature -FilePath $sidecar
+          $subject = $signature.SignerCertificate.Subject
+          Write-Host "cloudflared signature: $($signature.Status); signer: $subject"
+          if ($signature.Status -ne 'Valid') {
+            Write-Host "::error::cloudflared Authenticode status is $($signature.Status), expected Valid."
+            exit 1
+          }
+          # Match the company name itself, in either spelling: their macOS
+          # Developer ID reads "Cloudflare Inc.", and a subject quotes a name
+          # that contains a comma (O="Cloudflare, Inc.").
+          if ($subject -notmatch 'Cloudflare,? Inc') {
+            Write-Host "::error::cloudflared is signed by an unexpected publisher: $subject"
+            exit 1
+          }
+
+      - name: Verify the MXC sandbox executor is Microsoft's signed binary
+        # wxc-exec.exe runs chat commands in a Windows sandbox and ships with
+        # Microsoft's own Authenticode signature, which we keep. download-bin.mjs
+        # pinned its sha256; this checks the signature and the publisher.
+        shell: pwsh
+        run: |
+          $executor = 'src-tauri/resources/bin/mxc/wxc-exec.exe'
+          if (-not (Test-Path $executor)) {
+            Write-Host "::error::$executor not found after yarn download:bin."
+            exit 1
+          }
+          $signature = Get-AuthenticodeSignature -FilePath $executor
+          $subject = $signature.SignerCertificate.Subject
+          Write-Host "wxc-exec signature: $($signature.Status); signer: $subject"
+          if ($signature.Status -ne 'Valid') {
+            Write-Host "::error::wxc-exec Authenticode status is $($signature.Status), expected Valid."
+            exit 1
+          }
+          if ($subject -notmatch 'O=Microsoft Corporation') {
+            Write-Host "::error::wxc-exec is signed by an unexpected publisher: $subject"
+            exit 1
+          }
+
+      - name: Download upstream llamacpp backend (manifest resolver)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Upstream remains the Windows default provider. Per ATO-199 its
+          # backend INDEX is resolved from the static atomic-chat-conf manifest
+          # (raw.githubusercontent.com, no api.github.com rate limit), and the
+          # archive comes from our signed mirror when that tag was mirrored.
+          # scripts/resolve-upstream-backend.mjs owns both decisions and is
+          # shared with the Makefile — do not re-derive them here.
+          # Inline bash (not `make ...-win-cpu`) because that make target is a
+          # PowerShell one-liner whose `$(...)` is mangled by make's
+          # /usr/bin/sh under `shell: bash`.
+          DIR="src-tauri/resources/llamacpp-backend-upstream"
+          rm -rf "$DIR"
+          mkdir -p "$DIR"
+          # Two steps, not eval "$(...)": under `set -e` a failing command
+          # substitution inside eval does not abort the step.
+          RESOLVED="$(node scripts/resolve-upstream-backend.mjs --backend win-cpu-x64)"
+          eval "$RESOLVED"
+          echo "$TAG" > "$DIR/version.txt"
+          echo "$BACKEND" > "$DIR/backend.txt"
+          echo "Release: $TAG  Backend: $BACKEND"
+          echo "Downloading: $URL"
+          curl -fSL --retry 5 --retry-delay 3 "$URL" -o /tmp/llamacpp-upstream-backend.zip
+          if [ -n "$SHA256" ]; then
+            ACTUAL="$(sha256sum /tmp/llamacpp-upstream-backend.zip | cut -d' ' -f1)"
+            if [ "$ACTUAL" != "$SHA256" ]; then
+              echo "Error: sha256 mismatch for $ASSET (expected $SHA256, got $ACTUAL)"
+              exit 1
+            fi
+            echo "sha256 verified: $ASSET"
+          else
+            echo "No sha256 published for $ASSET; skipping integrity check"
+          fi
+          unzip -o /tmp/llamacpp-upstream-backend.zip -d "$DIR"
+          rm -f /tmp/llamacpp-upstream-backend.zip
+          if [ ! -f "$DIR/build/bin/llama-server.exe" ] && [ -f "$DIR/llama-server.exe" ]; then
+            echo "Relocating flat-extracted binaries into build/bin/..."
+            mkdir -p "$DIR/build/bin"
+            find "$DIR" -maxdepth 1 -type f ! -name version.txt ! -name backend.txt -exec mv {} "$DIR/build/bin/" \;
+          fi
+          if [ ! -f "$DIR/build/bin/llama-server-impl.dll" ]; then
+            echo "Error: upstream backend is missing build/bin/llama-server-impl.dll"
+            exit 1
+          fi
+          echo "CPU backend ($BACKEND) downloaded successfully. App will auto-download GPU backend at runtime."
+
+      # The web bundle is built once, by `tauri build` itself
+      # (`beforeBuildCommand`) — see "Build app" below.
+      - name: Generate icons
+        run: yarn build:icon
+
+      - name: Copy assets to Tauri
+        run: yarn copy:assets:tauri
+
+      # The Agent and TensorRT-LLM gates run beside this job: gate-windows.
+      #
+      # The Microsoft Store wants every PE file inside the installer signed
+      # (policy 10.2.9), not only the installer. Given a signCommand, the
+      # bundler signs the app binary, the bun/uv sidecars, every unsigned
+      # .exe/.dll under resources, the NSIS plugins, the uninstaller, the
+      # installer and the MSI. Files that already carry a valid signature (the
+      # core pair, cloudflared, wxc-exec, the mirrored llama.cpp trees) are left
+      # alone. The command is src-tauri/sign.ps1 (AzureSignTool against the Key
+      # Vault certificate, token fetched just in time), and it is passed here
+      # only, so local builds stay unsigned.
+      - name: Check Windows publisher identity
+        shell: pwsh
+        run: |
+          $baseConfig = Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json
+          if ($baseConfig.bundle.publisher -cne 'Atomic Mail Systems') {
+            throw "bundle.publisher must be exactly 'Atomic Mail Systems'"
+          }
+          foreach ($path in @('src-tauri/tauri.windows.conf.json', 'src-tauri/tauri.windows.msstore.conf.json', 'src-tauri/tauri.windows-arm64.conf.json')) {
+            $config = Get-Content -Raw $path | ConvertFrom-Json
+            if ($config.bundle.PSObject.Properties['publisher'] -and $config.bundle.publisher -cne 'Atomic Mail Systems') {
+              throw "$path overrides the expected Windows publisher"
+            }
+          }
+
+      - name: Build and sign app
+        shell: pwsh
+        env:
+          # ATO-113: source-map generation + @sentry/vite-plugin push peak heap
+          # past Node's ~2GB default.
+          NODE_OPTIONS: "--max-old-space-size=8192"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          POSTHOG_KEY: ${{ secrets.POSTHOG_KEY }}
+          POSTHOG_HOST: ${{ secrets.POSTHOG_HOST }}
+          # ATO-113: bake the Rust desktop DSN (option_env!) + matching release.
+          SENTRY_DSN_DESKTOP: ${{ secrets.SENTRY_DSN_DESKTOP }}
+          # The web bundle that ships is built here, by `beforeBuildCommand`:
+          # the frontend DSN and the source-map upload trio belong to this
+          # step (see build-macos).
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_ENVIRONMENT: production
+          SENTRY_RELEASE: ${{ github.sha }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT_FRONTEND: ${{ secrets.SENTRY_PROJECT_FRONTEND }}
+        run: |
+          # Tauri also writes this command into the NSIS script that signs the
+          # uninstaller (!uninstfinalize), quoting each argument the way Rust's
+          # Debug does, which doubles backslashes: the script path goes in with
+          # forward slashes.
+          $signScript = (Resolve-Path -LiteralPath src-tauri/sign.ps1).Path -replace '\\', '/'
+          $signConfig = @{
+            bundle = @{
+              windows = @{
+                signCommand = @{
+                  cmd  = 'pwsh'
+                  args = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $signScript, '%1')
+                }
+              }
+            }
+          }
+          # The Microsoft Store bundle below signs with the same config.
+          $signConfigPath = Join-Path $env:RUNNER_TEMP 'tauri-sign.conf.json'
+          $signConfig | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $signConfigPath -Encoding utf8
+          "TAURI_SIGN_CONFIG=$signConfigPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          yarn tauri build --config $signConfigPath
+          $exitCode = $LASTEXITCODE
+          # sign.ps1's record of every file it signed, the uninstaller too
+          # (makensis signs that one, out of Tauri's sight). It is also the only
+          # place a failing signCommand's output shows: Tauri hides it.
+          $log = Join-Path $env:RUNNER_TEMP 'codesign.log'
+          if (Test-Path -LiteralPath $log) { Write-Host '::group::codesign.log'; Get-Content -LiteralPath $log | Write-Host; Write-Host '::endgroup::' }
+          if ($exitCode -ne 0) { throw "tauri build failed (exit code: $exitCode)" }
+
+      - name: Upload Rust debug files to Sentry (Windows)
+        continue-on-error: true
+        shell: bash
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT_DESKTOP: ${{ secrets.SENTRY_PROJECT_DESKTOP }}
+        run: |
+          if [ -z "$SENTRY_AUTH_TOKEN" ] || [ -z "$SENTRY_ORG" ] || [ -z "$SENTRY_PROJECT_DESKTOP" ]; then
+            echo "Sentry secrets absent — skipping debug-file upload."
+            exit 0
+          fi
+          # MSVC emits a .pdb next to the binary; debug=1 keeps it populated.
+          npx @sentry/cli@^2 debug-files upload \
+            --org "$SENTRY_ORG" --project "$SENTRY_PROJECT_DESKTOP" \
+            src-tauri/target/release
+
+      - name: Recreate updater signature after code signing
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          for exe in src-tauri/target/release/bundle/nsis/*-setup.exe; do
+            [ -f "$exe" ] || continue
+            sigfile="${exe}.sig"
+            if [ -f "$sigfile" ]; then
+              rm "$sigfile"
+              echo "Removed old .sig: $sigfile"
+            fi
+            echo "Recreating updater signature for: $(basename "$exe")"
+            yarn tauri signer sign --private-key "$TAURI_SIGNING_PRIVATE_KEY" --password "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" "$exe"
+            echo "Created new .sig for: $(basename "$exe")"
+          done
+
+      # ── Collect metadata & upload (after signing) ─────────────
+      - name: Collect artifact metadata
+        id: metadata
+        shell: bash
+        run: |
+          cd src-tauri/target/release/bundle
+
+          cd nsis
+          EXE_NAME=$(ls *.exe | head -1)
+          WIN_SIG=$(cat "${EXE_NAME}.sig" 2>/dev/null || echo "")
+          echo "exe_name=${EXE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "win_sig=${WIN_SIG}" >> "$GITHUB_OUTPUT"
+
+          cd ../msi
+          MSI_NAME=$(ls *.msi | head -1)
+          echo "msi_name=${MSI_NAME}" >> "$GITHUB_OUTPUT"
+
+      # The draft gets these files from upload-windows, after gate-windows
+      # too has passed.
+      - name: Stage the release files
+        shell: bash
+        env:
+          EXE_NAME: ${{ steps.metadata.outputs.exe_name }}
+          MSI_NAME: ${{ steps.metadata.outputs.msi_name }}
+        run: |
+          bundle=src-tauri/target/release/bundle
+          mkdir -p release-files
+          cp "$bundle/nsis/$EXE_NAME" "$bundle/msi/$MSI_NAME" release-files/
+          if [ -f "$bundle/nsis/$EXE_NAME.sig" ]; then cp "$bundle/nsis/$EXE_NAME.sig" release-files/; fi
+          ls -la release-files
+
+      # The Microsoft Store takes an EXE only as an offline installer (policy
+      # 10.2.9), so it gets its own NSIS build with the WebView2 runtime
+      # installer embedded (tauri.windows.msstore.conf.json). `tauri bundle`
+      # re-packs the binary built above; the regular installer is already
+      # staged, so overwriting bundle/nsis is fine. The file drops "-setup"
+      # from its name so upload-windows and latest.json never take it for the
+      # updater's installer.
+      - name: Bundle the Microsoft Store installer
+        if: github.event_name == 'push' || inputs.build_windows_msstore
+        shell: pwsh
+        run: |
+          yarn tauri bundle --bundles nsis --config src-tauri/tauri.windows.msstore.conf.json --config $env:TAURI_SIGN_CONFIG
+          $exitCode = $LASTEXITCODE
+          # See "Build and sign app"; the log holds that step's files too.
+          $log = Join-Path $env:RUNNER_TEMP 'codesign.log'
+          if (Test-Path -LiteralPath $log) { Write-Host '::group::codesign.log'; Get-Content -LiteralPath $log | Write-Host; Write-Host '::endgroup::' }
+          if ($exitCode -ne 0) { throw "tauri bundle failed (exit code: $exitCode)" }
+
+          $setup = @(Get-ChildItem -Path src-tauri/target/release/bundle/nsis -Filter '*-setup.exe')
+          if ($setup.Count -ne 1) { throw "Expected one NSIS installer from tauri bundle, found $($setup.Count)" }
+          $name = $setup[0].Name -replace '-setup\.exe$', '_msstore.exe'
+          Copy-Item -LiteralPath $setup[0].FullName -Destination (Join-Path release-files $name)
+          Get-ChildItem release-files | Format-Table Name, Length
+
+      # Every PE file the NSIS installers install must carry a valid signature,
+      # and the installers themselves ours. 7-Zip unpacks an NSIS installer
+      # without running it; the uninstaller is written at install time, so
+      # scripts/verify-windows-installer.ps1 checks it on a real install.
+      # $PLUGINSDIR holds the installer's own helper DLLs, which live in %TEMP%
+      # for the length of the install and are never installed. Tauri signs five
+      # of them but not nsExec.dll, which windows/hooks.nsh needs, so those are
+      # reported as warnings rather than failures.
+      - name: Verify every PE inside the Windows installers is signed
+        shell: pwsh
+        run: |
+          $failures = @()
+          foreach ($installer in (Get-ChildItem -Path release-files -Filter '*.exe')) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $installer.FullName
+            Write-Host "$($installer.Name): $($sig.Status); signer: $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'CN=AtomicMail Systems OU') {
+              $failures += "$($installer.Name) is $($sig.Status), signed by '$($sig.SignerCertificate.Subject)'"
+            }
+
+            $dir = Join-Path $env:RUNNER_TEMP "unpacked-$($installer.BaseName)"
+            7z x $installer.FullName "-o$dir" -y -bso0 -bsp0
+            if ($LASTEXITCODE -ne 0) { throw "7z could not unpack $($installer.Name)" }
+
+            $pe = @(Get-ChildItem -LiteralPath $dir -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll', '.node' })
+            if (-not ($pe | Where-Object Name -eq 'Atomic-Chat.exe')) {
+              $failures += "$($installer.Name) holds no Atomic-Chat.exe"
+            }
+            if ($installer.Name -like '*_msstore.exe' -and -not ($pe | Where-Object Name -like 'MicrosoftEdgeWebView2RuntimeInstaller*.exe')) {
+              $failures += "$($installer.Name) does not embed the WebView2 runtime installer"
+            }
+            foreach ($file in $pe) {
+              $fileSig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+              $relative = $file.FullName.Substring($dir.Length + 1)
+              Write-Host ("  {0,-12} {1}" -f $fileSig.Status, $relative)
+              if ($fileSig.Status -eq 'Valid') { continue }
+              if ($relative -like '$PLUGINSDIR\*') {
+                Write-Host "::warning::$($installer.Name): installer plugin $relative is $($fileSig.Status)"
+              } else {
+                $failures += "$($installer.Name): $relative is $($fileSig.Status)"
+              }
+            }
+          }
+          if ($failures.Count -gt 0) {
+            $failures | ForEach-Object { Write-Host "::error::$_" }
+            throw "$($failures.Count) signature problem(s) in the Windows installers"
+          }
+
+      - name: Hand the release files to upload-windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release-files/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+
+      - name: Build summary
+        if: always()
+        uses: ./.github/actions/build-summary
+        with:
+          rust-cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+          files: |
+            src-tauri/target/release/Atomic-Chat.exe
+            release-files/*
+
+  # ──────────────────────────────────────────────────────────────
+  # Windows ARM64  (aarch64 — NSIS only, Azure Key Vault code signing)
+  # Only the upstream llama.cpp engine ships here: TurboQuant, stable-diffusion.cpp
+  # and cloudflared publish no Windows arm64 build. WiX (MSI) has no arm64 support.
+  #
+  # Signed on the arm64 runner itself, exactly like build-windows: the core
+  # pair through src-tauri/sign.ps1 before bundling, then every PE the bundler
+  # ships (app binary, bun/uv sidecars, unsigned resources, NSIS plugins, the
+  # uninstaller and the installer) through the same signCommand. AzureSignTool
+  # is a .NET tool, so it runs natively here. The split across x64 runners this
+  # replaces dated from DigiCert KeyLocker, whose KSP was x64-only, and left
+  # everything inside the arm64 installer unsigned.
+  # ──────────────────────────────────────────────────────────────
+  build-windows-arm64:
+    if: github.event_name == 'push' || inputs.build_windows_arm64
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    needs: create-draft-release
+    # Signs through Azure Key Vault (see build-windows) and uploads the
+    # installer to the draft release, hence contents: write.
+    environment: codesign
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      TARGET: aarch64-pc-windows-msvc
+      BUNDLE_DIR: src-tauri/target/aarch64-pc-windows-msvc/release/bundle
+      # Read by src-tauri/sign.ps1 and scripts/ci/get-keyvault-token.ps1.
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_KEY_VAULT: ${{ vars.AZURE_KEY_VAULT }}
+      AZURE_CODESIGN_CERT: ${{ vars.AZURE_CODESIGN_CERT }}
+    outputs:
+      win_sig: ${{ steps.metadata.outputs.win_sig }}
+      exe_name: ${{ steps.metadata.outputs.exe_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Native arm64 Node: download-bin / download-core pick the sidecar arch from `os.arch()`.
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          architecture: arm64
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: pip install Pillow
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.ATOMIC_RUST_TOOLCHAIN }}
+          targets: aarch64-pc-windows-msvc
+
+      # Read-only, like build-windows: warm-cache.yml writes this key on main.
+      - name: Rust cache
+        id: rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: release-windows-arm64
+          save-if: false
+
+      # Node instead of jq: the jq action ships no Windows arm64 binary.
+      - name: Update version in project files
+        shell: bash
+        env:
+          NEW_VERSION: ${{ needs.create-draft-release.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("fs")
+            const v = process.env.NEW_VERSION
+            const conf = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"))
+            conf.version = v
+            conf.bundle.createUpdaterArtifacts = true
+            fs.writeFileSync("src-tauri/tauri.conf.json", JSON.stringify(conf, null, 2) + "\n")
+            const web = JSON.parse(fs.readFileSync("web-app/package.json", "utf8"))
+            web.version = v
+            fs.writeFileSync("web-app/package.json", JSON.stringify(web, null, 2) + "\n")
+          '
+          node scripts/set-cargo-package-version.mjs src-tauri/Cargo.toml "$NEW_VERSION"
+
+      # ── Code signing setup (Azure Key Vault, as in build-windows) ──
+      # The windows-11-arm image is not guaranteed to carry a .NET SDK;
+      # AzureSignTool needs one (it runs as a native arm64 .NET tool).
+      - name: Setup .NET for AzureSignTool
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Install AzureSignTool
+        shell: pwsh
+        run: |
+          $maxAttempts = 5
+          for ($i = 1; $i -le $maxAttempts; $i++) {
+            dotnet tool install --global AzureSignTool --version 7.0.1
+            if ($LASTEXITCODE -eq 0) { break }
+            Write-Host "AzureSignTool install attempt $i/$maxAttempts failed"
+            if ($i -eq $maxAttempts) { throw "Could not install AzureSignTool" }
+            Start-Sleep -Seconds ($i * 10)
+          }
+          echo "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      # Signing goes through AzureSignTool; signtool only verifies (sign.ps1).
+      # The native arm64 signtool when the SDK has one, else the x64 one
+      # (Windows on Arm runs it emulated).
+      - name: Setup Windows SDK signtool
+        shell: pwsh
+        run: |
+          $all = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" `
+            -Recurse -Filter "signtool.exe" -ErrorAction SilentlyContinue
+          $byVersion = { [version]($_.FullName -replace '.*\\(\d+\.\d+\.\d+\.\d+)\\.*', '$1') }
+          $signtoolPath = $all | Where-Object { $_.FullName -like "*\arm64\*" } | Sort-Object $byVersion -Descending | Select-Object -First 1
+          if (-not $signtoolPath) {
+            $signtoolPath = $all | Where-Object { $_.FullName -like "*\x64\*" } | Sort-Object $byVersion -Descending | Select-Object -First 1
+          }
+          if (-not $signtoolPath) { Write-Error "signtool.exe not found in Windows SDK"; exit 1 }
+          Write-Host "Found signtool at: $($signtoolPath.DirectoryName)"
+          echo "$($signtoolPath.DirectoryName)" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          # The bundler runs `signtool verify` to skip already-signed files, and
+          # its own lookup (registry + OS bitness) finds no signtool on an arm64
+          # host; tauri-bundler 2.x reads this variable first.
+          "TAURI_WINDOWS_SIGNTOOL_PATH=$($signtoolPath.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      # Same early check as build-windows: fails in the first minutes when the
+      # OIDC sign-in, the vault or the certificate is wrong.
+      - name: Check access to the code signing certificate
+        shell: pwsh
+        run: |
+          $token = & ./scripts/ci/get-keyvault-token.ps1
+          Write-Host "::add-mask::$token"
+          $uri = "https://$($env:AZURE_KEY_VAULT).vault.azure.net/certificates/$($env:AZURE_CODESIGN_CERT)?api-version=7.4"
+          $bundle = Invoke-RestMethod -Uri $uri -Headers @{ Authorization = "Bearer $token" }
+          $cer = $bundle.cer.Replace('-', '+').Replace('_', '/')
+          $cer = $cer.PadRight($cer.Length + (4 - $cer.Length % 4) % 4, '=')
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($cer))
+          Write-Host "Certificate $($env:AZURE_CODESIGN_CERT) in $($env:AZURE_KEY_VAULT): $($cert.Subject)"
+          Write-Host "Thumbprint $($cert.Thumbprint), valid $($cert.NotBefore.ToString('u')) to $($cert.NotAfter.ToString('u')), enabled: $($bundle.attributes.enabled)"
+          if (-not $bundle.attributes.enabled) { throw "The code signing certificate is disabled in Key Vault" }
+          if ($cert.NotAfter -le (Get-Date)) { throw "The code signing certificate expired on $($cert.NotAfter.ToString('u'))" }
+          if ($cert.Subject -notmatch 'CN=AtomicMail Systems OU') { throw "Unexpected code signing certificate subject: $($cert.Subject)" }
+
+      # ── Build ─────────────────────────────────────────────────
+      - name: Configure Yarn
+        run: |
+          corepack enable
+          corepack prepare yarn@4.5.3 --activate
+          yarn config set -H enableImmutableInstalls false
+
+      # Yarn 4 keeps packages in its global cache, which `cacheFolder`
+      # resolves to (not .yarn/cache). warm-cache.yml saves it on main.
+      - name: Locate the Yarn cache
+        id: yarn-cache
+        shell: bash
+        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Yarn cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.yarn-cache.outputs.dir }}
+          key: yarn-v1-${{ runner.os }}-${{ runner.arch }}-4.5.3-${{ hashFiles('.yarnrc.yml', 'yarn.lock', 'extensions/yarn.lock', 'src-tauri/plugins/yarn.lock') }}
+          restore-keys: yarn-v1-${{ runner.os }}-${{ runner.arch }}-4.5.3-
+
+      - name: Install dependencies and build core
+        run: |
+          yarn install
+          yarn build:tauri:plugin:api
+          yarn build:core
+          yarn build:extensions
+
+      # On an arm64 host download-bin.mjs fetches the arm64 bun, uv and MXC
+      # executor and skips cloudflared, which has no Windows arm64 build.
+      - name: Download binaries (bun, uv, MXC)
+        run: yarn download:bin
+
+      - name: Verify the MXC sandbox executor is Microsoft's signed binary
+        # wxc-exec.exe runs chat commands in a Windows sandbox and ships with
+        # Microsoft's own Authenticode signature, which we keep. download-bin.mjs
+        # pinned its sha256; this checks the signature and the publisher.
+        shell: pwsh
+        run: |
+          $executor = 'src-tauri/resources/bin/mxc/wxc-exec.exe'
+          if (-not (Test-Path $executor)) {
+            Write-Host "::error::$executor not found after yarn download:bin."
+            exit 1
+          }
+          $signature = Get-AuthenticodeSignature -FilePath $executor
+          $subject = $signature.SignerCertificate.Subject
+          Write-Host "wxc-exec signature: $($signature.Status); signer: $subject"
+          if ($signature.Status -ne 'Valid') {
+            Write-Host "::error::wxc-exec Authenticode status is $($signature.Status), expected Valid."
+            exit 1
+          }
+          if ($subject -notmatch 'O=Microsoft Corporation') {
+            Write-Host "::error::wxc-exec is signed by an unexpected publisher: $subject"
+            exit 1
+          }
+
+      - name: Download the pinned atomic-chat-core release
+        run: yarn download:core
+
+      # As in build-windows: signed before bundling with the script the
+      # bundler signs with (the bundler then leaves them alone), so that
+      # --verify-only can prove the signed arm64 binaries still run here.
+      - name: Sign and verify the embedded pi agent
+        shell: pwsh
+        run: |
+          $files = @(Get-Item src-tauri/resources/pi/pi.exe) + @(Get-ChildItem src-tauri/resources/pi/native -Recurse -Filter win32-platform.node)
+          if ($files.Count -lt 2) { throw "Missing pi native module" }
+          foreach ($file in $files) {
+            & ./src-tauri/sign.ps1 -Target $file.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Signing failed for $file" }
+          }
+          node scripts/download-bin.mjs --only=pi --verify-only
+          if ($LASTEXITCODE -ne 0) { throw "Signed pi failed verification" }
+          node scripts/pi-smoke.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Signed pi failed its RPC smoke test" }
+
+      - name: Sign the atomic-chat-core binaries
+        shell: pwsh
+        run: |
+          foreach ($name in @('atomic-chat-core.exe', 'atomic-chat-app-core.exe')) {
+            $path = "src-tauri\resources\bin\$name"
+            & ./src-tauri/sign.ps1 -Target $path
+            if ($LASTEXITCODE -ne 0) { throw "Signing failed for $path" }
+          }
+          node scripts/download-core.mjs --verify-only
+          if ($LASTEXITCODE -ne 0) { throw "A signed atomic-chat-core binary no longer runs" }
+
+      - name: Download upstream llamacpp backend (manifest resolver)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Bundle the CPU build as the offline fallback; the app picks and
+          # downloads OpenCL (Adreno) or CUDA 13 arm64 at runtime.
+          DIR="src-tauri/resources/llamacpp-backend-upstream"
+          rm -rf "$DIR"
+          mkdir -p "$DIR"
+          RESOLVED="$(node scripts/resolve-upstream-backend.mjs --backend win-cpu-arm64)"
+          eval "$RESOLVED"
+          echo "$TAG" > "$DIR/version.txt"
+          echo "$BACKEND" > "$DIR/backend.txt"
+          echo "Release: $TAG  Backend: $BACKEND"
+          echo "Downloading: $URL"
+          curl -fSL --retry 5 --retry-delay 3 "$URL" -o /tmp/llamacpp-upstream-backend.zip
+          if [ -n "$SHA256" ]; then
+            ACTUAL="$(sha256sum /tmp/llamacpp-upstream-backend.zip | cut -d' ' -f1)"
+            if [ "$ACTUAL" != "$SHA256" ]; then
+              echo "Error: sha256 mismatch for $ASSET (expected $SHA256, got $ACTUAL)"
+              exit 1
+            fi
+            echo "sha256 verified: $ASSET"
+          else
+            echo "No sha256 published for $ASSET; skipping integrity check"
+          fi
+          unzip -o /tmp/llamacpp-upstream-backend.zip -d "$DIR"
+          rm -f /tmp/llamacpp-upstream-backend.zip
+          if [ ! -f "$DIR/build/bin/llama-server.exe" ] && [ -f "$DIR/llama-server.exe" ]; then
+            echo "Relocating flat-extracted binaries into build/bin/..."
+            mkdir -p "$DIR/build/bin"
+            find "$DIR" -maxdepth 1 -type f ! -name version.txt ! -name backend.txt -exec mv {} "$DIR/build/bin/" \;
+          fi
+          if [ ! -f "$DIR/build/bin/llama-server-impl.dll" ]; then
+            echo "Error: upstream backend is missing build/bin/llama-server-impl.dll"
+            exit 1
+          fi
+          echo "CPU backend ($BACKEND) downloaded successfully."
+
+      # The web bundle is built once, by `tauri build` itself
+      # (`beforeBuildCommand`) — see "Build app" below.
+      - name: Generate icons
+        run: yarn build:icon
+
+      - name: Copy assets to Tauri
+        run: yarn copy:assets:tauri
+
+      - name: Build and sign app
+        shell: pwsh
+        env:
+          # ATO-113: source-map generation + @sentry/vite-plugin push peak heap
+          # past Node's ~2GB default.
+          NODE_OPTIONS: "--max-old-space-size=8192"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          POSTHOG_KEY: ${{ secrets.POSTHOG_KEY }}
+          POSTHOG_HOST: ${{ secrets.POSTHOG_HOST }}
+          SENTRY_DSN_DESKTOP: ${{ secrets.SENTRY_DSN_DESKTOP }}
+          # The web bundle that ships is built here (see build-macos).
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_ENVIRONMENT: production
+          SENTRY_RELEASE: ${{ github.sha }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT_FRONTEND: ${{ secrets.SENTRY_PROJECT_FRONTEND }}
+        run: |
+          # The same signCommand as build-windows (see its comment on the
+          # forward slashes Tauri's NSIS !uninstfinalize line needs).
+          $signScript = (Resolve-Path -LiteralPath src-tauri/sign.ps1).Path -replace '\\', '/'
+          $signConfig = @{
+            bundle = @{
+              windows = @{
+                signCommand = @{
+                  cmd  = 'pwsh'
+                  args = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $signScript, '%1')
+                }
+              }
+            }
+          }
+          $signConfigPath = Join-Path $env:RUNNER_TEMP 'tauri-sign.conf.json'
+          $signConfig | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $signConfigPath -Encoding utf8
+
+          yarn tauri build --target aarch64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.windows-arm64.conf.json --config $signConfigPath
+          $exitCode = $LASTEXITCODE
+          $log = Join-Path $env:RUNNER_TEMP 'codesign.log'
+          if (Test-Path -LiteralPath $log) { Write-Host '::group::codesign.log'; Get-Content -LiteralPath $log | Write-Host; Write-Host '::endgroup::' }
+          if ($exitCode -ne 0) { throw "tauri build failed (exit code: $exitCode)" }
+
+      - name: Upload Rust debug files to Sentry (Windows ARM64)
+        continue-on-error: true
+        shell: bash
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT_DESKTOP: ${{ secrets.SENTRY_PROJECT_DESKTOP }}
+        run: |
+          if [ -z "$SENTRY_AUTH_TOKEN" ] || [ -z "$SENTRY_ORG" ] || [ -z "$SENTRY_PROJECT_DESKTOP" ]; then
+            echo "Sentry secrets absent — skipping debug-file upload."
+            exit 0
+          fi
+          npx @sentry/cli@^2 debug-files upload \
+            --org "$SENTRY_ORG" --project "$SENTRY_PROJECT_DESKTOP" \
+            src-tauri/target/aarch64-pc-windows-msvc/release
+
+      - name: Recreate updater signature after code signing
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          for exe in "$BUNDLE_DIR"/nsis/*-setup.exe; do
+            [ -f "$exe" ] || continue
+            rm -f "${exe}.sig"
+            yarn tauri signer sign --private-key "$TAURI_SIGNING_PRIVATE_KEY" --password "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" "$exe"
+            echo "Created new .sig for: $(basename "$exe")"
+          done
+
+      # The same check as build-windows: every PE the arm64 installer installs
+      # carries a valid signature and the installer itself ours.
+      - name: Verify every PE inside the Windows ARM64 installer is signed
+        shell: pwsh
+        run: |
+          $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+          if (-not $sevenZip -and (Test-Path "$env:ProgramFiles\7-Zip\7z.exe")) { $sevenZip = "$env:ProgramFiles\7-Zip\7z.exe" }
+          if (-not $sevenZip) {
+            choco install 7zip.install -y --no-progress | Out-Null
+            $sevenZip = "$env:ProgramFiles\7-Zip\7z.exe"
+          }
+          if (-not (Test-Path $sevenZip)) { throw "7-Zip is not available to unpack the installer" }
+          $failures = @()
+          foreach ($installer in (Get-ChildItem -Path "$env:BUNDLE_DIR/nsis" -Filter '*-setup.exe')) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $installer.FullName
+            Write-Host "$($installer.Name): $($sig.Status); signer: $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'CN=AtomicMail Systems OU') {
+              $failures += "$($installer.Name) is $($sig.Status), signed by '$($sig.SignerCertificate.Subject)'"
+            }
+            $dir = Join-Path $env:RUNNER_TEMP "unpacked-$($installer.BaseName)"
+            & $sevenZip x $installer.FullName "-o$dir" -y -bso0 -bsp0
+            if ($LASTEXITCODE -ne 0) { throw "7z could not unpack $($installer.Name)" }
+            $pe = @(Get-ChildItem -LiteralPath $dir -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll', '.node' })
+            if (-not ($pe | Where-Object Name -eq 'Atomic-Chat.exe')) { $failures += "$($installer.Name) holds no Atomic-Chat.exe" }
+            foreach ($file in $pe) {
+              $fileSig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+              $relative = $file.FullName.Substring($dir.Length + 1)
+              Write-Host ("  {0,-12} {1}" -f $fileSig.Status, $relative)
+              if ($fileSig.Status -eq 'Valid') { continue }
+              if ($relative -like '$PLUGINSDIR\*') {
+                Write-Host "::warning::$($installer.Name): installer plugin $relative is $($fileSig.Status)"
+              } else {
+                $failures += "$($installer.Name): $relative is $($fileSig.Status)"
+              }
+            }
+          }
+          if ($failures.Count -gt 0) {
+            $failures | ForEach-Object { Write-Host "::error::$_" }
+            throw "$($failures.Count) signature problem(s) in the Windows ARM64 installer"
+          }
+
+      - name: Collect artifact metadata
+        id: metadata
+        shell: bash
+        run: |
+          cd "$BUNDLE_DIR/nsis"
+          EXE_NAME=$(ls *-setup.exe | head -1)
+          WIN_SIG=$(cat "${EXE_NAME}.sig" 2>/dev/null || echo "")
+          echo "exe_name=${EXE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "win_sig=${WIN_SIG}" >> "$GITHUB_OUTPUT"
+
+      # Replaces same-named assets, so a re-run of this job can upload again.
+      - name: Upload the installer and its updater signature to the draft
+        uses: ./.github/actions/upload-draft-assets
+        with:
+          release-id: ${{ needs.create-draft-release.outputs.release_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          files: |
+            ${{ env.BUNDLE_DIR }}/nsis/${{ steps.metadata.outputs.exe_name }}
+            ${{ steps.metadata.outputs.win_sig != '' && format('{0}/nsis/{1}.sig', env.BUNDLE_DIR, steps.metadata.outputs.exe_name) || '' }}
+
+      - name: Build summary
+        if: always()
+        uses: ./.github/actions/build-summary
+        with:
+          rust-cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+          files: |
+            src-tauri/target/aarch64-pc-windows-msvc/release/Atomic-Chat.exe
+            ${{ env.BUNDLE_DIR }}/nsis/*-setup.exe
+
+  # ──────────────────────────────────────────────────────────────
+  # Linux  (x86_64 — AppImage, upstream ggml-org/llama.cpp, CPU-only bundled)
+  # ──────────────────────────────────────────────────────────────
+  build-linux-x64:
+    if: github.event_name == 'push' || inputs.build_linux
+    # Pinned to ubuntu-22.04 (glibc 2.35) so the produced AppImage stays
+    # compatible with Ubuntu 22.04 / 24.04 / Debian 12 / Fedora 40 /
+    # Mint / Pop!_OS / Arch. Only upstream ships in the AppImage; the core
+    # installs the optional TurboQuant provider on first use.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    needs: create-draft-release
+    outputs:
+      # The AppImage goes to upload-linux-x64 as this artifact; it uploads it
+      # to the draft once gate-linux has passed too.
+      artifact: release-linux-x64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.ATOMIC_RUST_TOOLCHAIN }}
+
+      # Releases are tag pushes, and an Actions cache written under
+      # `refs/tags/vX.Y.Z` is readable only by that same tag, so a release
+      # only reads: warm-cache.yml writes this key on main, where every branch
+      # and tag can read it.
+      - name: Rust cache
+        id: rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: release-linux-x64
+          save-if: false
+
+      - name: Install jq
+        uses: dcarbone/install-jq-action@v2.0.1
+
+      - name: Install Linux system dependencies
+        # WebKitGTK 4.1 stack + Tauri AppImage build deps. Ubuntu 22.04
+        # ships `libwebkit2gtk-4.1-dev` as expected by Tauri 2.x.
+        # The GStreamer plugins are what `bundleMediaFramework` copies into
+        # the AppImage: without them on this machine it ships the Ubuntu
+        # libgstreamer alone, which looks for plugins under Ubuntu's path and
+        # finds none on Arch/Fedora, so <video> hangs (tauri-apps/tauri#4642).
+        # libgomp1: the bundled llama.cpp CPU backend links it, and the
+        # package stage looks up which package owns every library the payload
+        # links. (libvulkan1 went with the TurboQuant Vulkan bundle.)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libgtk-3-dev \
+            libglib2.0-dev \
+            libsoup-3.0-dev \
+            libwebkit2gtk-4.1-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libasound2-dev \
+            gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good \
+            libgomp1 \
+            pkg-config \
+            patchelf \
+            squashfs-tools \
+            unzip
+
+      - name: Install Python dependencies
+        # `yarn build:icon` calls scripts/build-macos-app-icon.py which
+        # imports PIL — same as macOS / Windows jobs. On ubuntu-22.04 the
+        # system `pip` writes to /usr/lib/python3/dist-packages (root-only),
+        # so we install into the runner user's ~/.local site via --user.
+        # Pip 22.0.2 doesn't know `--break-system-packages` (added in 23),
+        # and PEP 668 isn't enforced on the runner image yet, so --user is
+        # the portable choice that survives future pip upgrades.
+        run: python3 -m pip install --user Pillow
+
+      - name: Update version in project files
+        env:
+          NEW_VERSION: ${{ needs.create-draft-release.outputs.version }}
+        run: |
+          jq --arg v "$NEW_VERSION" \
+            '.version = $v | .bundle.createUpdaterArtifacts = true' \
+            src-tauri/tauri.conf.json > /tmp/tauri.conf.json
+          mv /tmp/tauri.conf.json src-tauri/tauri.conf.json
+
+          jq --arg v "$NEW_VERSION" '.version = $v' web-app/package.json > /tmp/package.json
+          mv /tmp/package.json web-app/package.json
+
+          node scripts/set-cargo-package-version.mjs src-tauri/Cargo.toml "$NEW_VERSION"
+
+      - name: Configure Yarn
+        run: |
+          corepack enable
+          corepack prepare yarn@4.5.3 --activate
+          yarn config set -H enableImmutableInstalls false
+
+      # Yarn 4 keeps packages in its global cache, which `cacheFolder`
+      # resolves to (not .yarn/cache). warm-cache.yml saves it on main.
+      - name: Locate the Yarn cache
+        id: yarn-cache
+        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Yarn cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.yarn-cache.outputs.dir }}
+          key: yarn-v1-${{ runner.os }}-${{ runner.arch }}-4.5.3-${{ hashFiles('.yarnrc.yml', 'yarn.lock', 'extensions/yarn.lock', 'src-tauri/plugins/yarn.lock') }}
+          restore-keys: yarn-v1-${{ runner.os }}-${{ runner.arch }}-4.5.3-
+
+      - name: Install dependencies and build core
+        run: |
+          yarn install
+          yarn build:tauri:plugin:api
+          yarn build:core
+          yarn build:extensions
+
+      - name: Download binaries (bun, uv, cloudflared, sqlite-vec)
+        run: yarn download:bin
+
+      - name: Download the pinned atomic-chat-core release
+        run: yarn download:core
+
+      - name: Exercise the bundled pi and its approval extension
+        run: node scripts/pi-smoke.mjs
+
+      - name: Assert the cloudflared sidecar was bundled
+        # download-bin.mjs fails the step on a sha256 mismatch, so reaching
+        # this point means the file was verified. This only guards against
+        # the externalBin path and the installed name drifting apart, which
+        # `tauri build` would report as an opaque path-not-found much later.
+        run: |
+          sidecar=src-tauri/resources/bin/cloudflared-x86_64-unknown-linux-gnu
+          if [ ! -x "$sidecar" ]; then
+            echo "::error::$sidecar is missing or not executable after yarn download:bin."
+            exit 1
+          fi
+          echo "cloudflared present: $(ls -l "$sidecar")"
+
+      - name: Assert sqlite-vec was bundled
+        # `scripts/download-bin.mjs` treats sqlite-vec as non-fatal (it
+        # logs and continues if the GitHub release lookup or download
+        # fails). Once it's listed in `tauri.linux.conf.json :: resources`
+        # though, `tauri build` fails with an opaque path-not-found if
+        # the file is missing — so fail fast here with a clear message
+        # instead of letting the bundler surface a confusing error 200
+        # lines deeper.
+        run: |
+          if [ ! -f src-tauri/resources/bin/sqlite-vec.so ]; then
+            echo "::error::sqlite-vec.so not found after yarn download:bin."
+            echo "          Vector DB ANN acceleration would be missing from the AppImage."
+            echo "          Check the previous step's logs for the sqlite-vec download failure."
+            exit 1
+          fi
+          echo "sqlite-vec.so present: $(ls -l src-tauri/resources/bin/sqlite-vec.so)"
+
+      - name: Download upstream llamacpp backend (ggml-org/llama.cpp, linux-cpu-x64)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # Per 2026-05-28 ADR: Linux installer ships the CPU-only build.
+        # Vulkan GPU backend is fetched at runtime by the user via
+        # "Find optimal backend" when `tauri-plugin-hardware` reports a
+        # working Vulkan loader.
+        run: make download-llamacpp-upstream-backend
+
+      # The web bundle is built once, by `tauri build` itself
+      # (`beforeBuildCommand`) — see "Build app" below.
+      - name: Generate icons
+        run: yarn build:icon
+
+      - name: Copy assets to Tauri
+        run: yarn copy:assets:tauri
+
+      # What `make build-cli` does on Linux, which `yarn build:tauri:linux*`
+      # ran again before: check the downloaded core pair runs.
+      - name: Check the core pair runs (Linux)
+        run: node scripts/download-core.mjs --verify-only
+
+      # The Agent gate runs beside this job: gate-linux.
+      - name: Build app (AppImage)
+        env:
+          # ATO-113: source-map generation + @sentry/vite-plugin push peak heap
+          # past Node's ~2GB default.
+          NODE_OPTIONS: "--max-old-space-size=8192"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          POSTHOG_KEY: ${{ secrets.POSTHOG_KEY }}
+          POSTHOG_HOST: ${{ secrets.POSTHOG_HOST }}
+          # ATO-113: bake the Rust desktop DSN (option_env!) + matching release.
+          SENTRY_DSN_DESKTOP: ${{ secrets.SENTRY_DSN_DESKTOP }}
+          # The web bundle that ships is built here, by `beforeBuildCommand`:
+          # the frontend DSN and the source-map upload trio belong to this
+          # step (see build-macos).
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_ENVIRONMENT: production
+          SENTRY_RELEASE: ${{ github.sha }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT_FRONTEND: ${{ secrets.SENTRY_PROJECT_FRONTEND }}
+          # NO_STRIP=1 keeps `linuxdeploy` from stripping symbols that
+          # the bundled `bun` runtime needs; see the existing
+          # `build:tauri:linux` script in package.json.
+          NO_STRIP: "1"
+        # The tail of `yarn build:tauri:linux`: its download:bin, download:core
+        # and build:cli already ran above, as separate steps. The deb bundle is
+        # only the deb and rpm packages' source (see the next step); it is not
+        # released as it is.
+        run: |
+          ./src-tauri/build-utils/shim-linuxdeploy.sh yarn tauri build --bundles appimage,deb
+          ./src-tauri/build-utils/buildAppImage.sh
+
+      # The deb and rpm payload: Tauri's deb tree moved under /opt/atomic-chat,
+      # plus bun and the core binaries as buildAppImage.sh adds them, and the
+      # dependencies read from its ELF files (scripts/linux-packages.mjs).
+      # linux-packages packs it. A failure here leaves the AppImage released.
+      - name: Stage the Linux packages
+        id: stage
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          deb="$(ls src-tauri/target/release/bundle/deb/*.deb | head -1)"
+          node scripts/linux-packages.mjs stage --arch x86_64 --tauri-deb "$deb" --out dist/linux-stage
+          tar -C dist/linux-stage --zstd -cf linux-stage-x86_64.tar.zst x86_64
+
+      - name: Hand the stage to linux-packages
+        if: steps.stage.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-stage-x86_64
+          path: linux-stage-x86_64.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+
+      - name: Upload Rust debug files to Sentry (Linux)
+        continue-on-error: true
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT_DESKTOP: ${{ secrets.SENTRY_PROJECT_DESKTOP }}
+        run: |
+          if [ -z "$SENTRY_AUTH_TOKEN" ] || [ -z "$SENTRY_ORG" ] || [ -z "$SENTRY_PROJECT_DESKTOP" ]; then
+            echo "Sentry secrets absent — skipping debug-file upload."
+            exit 0
+          fi
+          # split-debuginfo=packed emits a .dwp; ELF binaries also carry a
+          # build-id sentry-cli matches on. Upload before the AppImage repack
+          # strips nothing extra (NO_STRIP=1), so symbols remain resolvable.
+          npx @sentry/cli@^2 debug-files upload \
+            --org "$SENTRY_ORG" --project "$SENTRY_PROJECT_DESKTOP" \
+            src-tauri/target/release
+
+      - name: Recreate updater signature after AppImage repackage
+        # `buildAppImage.sh` deletes the AppImage that `tauri build`
+        # produced and repacks a new one with bun bundled in. The
+        # original `.AppImage.sig` was signed against the deleted
+        # AppImage, so we must re-sign the post-repackage file or the
+        # Tauri updater will reject it as invalid. Symmetric to the
+        # Windows job's "Recreate updater signature after code signing"
+        # step.
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          for app in src-tauri/target/release/bundle/appimage/*.AppImage; do
+            [ -f "$app" ] || continue
+            sigfile="${app}.sig"
+            if [ -f "$sigfile" ]; then
+              rm "$sigfile"
+              echo "Removed stale .sig: $sigfile"
+            fi
+            echo "Recreating updater signature for: $(basename "$app")"
+            yarn tauri signer sign \
+              --private-key "$TAURI_SIGNING_PRIVATE_KEY" \
+              --password "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" \
+              "$app"
+            echo "Created new .sig for: $(basename "$app")"
+          done
+
+      - name: Collect artifact metadata
+        id: metadata
+        run: |
+          cd src-tauri/target/release/bundle/appimage
+          echo "=== bundle/appimage/ contents ==="
+          ls -la
+          APPIMAGE_NAME=$(ls *.AppImage | head -1)
+          if [ -z "$APPIMAGE_NAME" ]; then
+            echo "ERROR: no .AppImage produced"
+            exit 1
+          fi
+          LINUX_SIG=""
+          if [ -f "${APPIMAGE_NAME}.sig" ]; then
+            LINUX_SIG=$(cat "${APPIMAGE_NAME}.sig")
+          else
+            echo "Warning: no ${APPIMAGE_NAME}.sig (Tauri updater signature missing)"
+          fi
+          echo "appimage_name=${APPIMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "linux_sig=${LINUX_SIG}" >> "$GITHUB_OUTPUT"
+
+      # The draft gets these files from upload-linux-x64, after gate-linux
+      # too has passed.
+      - name: Stage the release files
+        env:
+          APPIMAGE_NAME: ${{ steps.metadata.outputs.appimage_name }}
+        run: |
+          bundle=src-tauri/target/release/bundle/appimage
+          mkdir -p release-files
+          cp "$bundle/$APPIMAGE_NAME" release-files/
+          if [ -f "$bundle/$APPIMAGE_NAME.sig" ]; then cp "$bundle/$APPIMAGE_NAME.sig" release-files/; fi
+          ls -la release-files
+
+      - name: Hand the release files to upload-linux-x64
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x64
+          path: release-files/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+
+      - name: Build summary
+        if: always()
+        uses: ./.github/actions/build-summary
+        with:
+          rust-cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+          files: |
+            src-tauri/target/release/Atomic-Chat
+            release-files/*
+
+  # ──────────────────────────────────────────────────────────────
+  # Linux  (ARM64 — AppImage, upstream ggml-org/llama.cpp, CPU-only bundled)
+  # ──────────────────────────────────────────────────────────────
+  # Same pipeline as build-linux-x64 on a native arm64 runner. Like every
+  # installer, this AppImage ships llamacpp-upstream only
+  # (tauri.linux-arm64.conf.json); the fork publishes no portable Linux arm64
+  # build, so the app hides TurboQuant there. Vulkan and CUDA 13 arm64 are
+  # runtime downloads. The agent gate checks run in the x64 job only.
+  build-linux-arm64:
+    if: github.event_name == 'push' || inputs.build_linux_arm64
+    # ubuntu-22.04 (glibc 2.35) for the same distro coverage as the x64 AppImage.
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 90
+    needs: create-draft-release
+    outputs:
+      linux_sig: ${{ steps.metadata.outputs.linux_sig }}
+      appimage_name: ${{ steps.metadata.outputs.appimage_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.ATOMIC_RUST_TOOLCHAIN }}
+
+      # Read-only, like build-linux-x64: warm-cache.yml writes this key on main.
+      - name: Rust cache
+        id: rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: release-linux-arm64
+          save-if: false
+
+      - name: Install jq
+        uses: dcarbone/install-jq-action@v2.0.1
+
+      - name: Install Linux system dependencies
+        # Unlike the full x64 image, ubuntu-22.04-arm ships without xdg-utils,
+        # and tauri-bundler copies xdg-open into the AppImage. libgomp1: see
+        # build-linux-x64.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libgtk-3-dev \
+            libglib2.0-dev \
+            libsoup-3.0-dev \
+            libwebkit2gtk-4.1-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libasound2-dev \
+            gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good \
+            libgomp1 \
+            pkg-config \
+            patchelf \
+            squashfs-tools \
+            unzip \
+            xdg-utils
+
+      - name: Install Python dependencies
+        # See build-linux-x64 (`yarn build:icon` imports PIL).
+        run: python3 -m pip install --user Pillow
+
+      - name: Update version in project files
+        env:
+          NEW_VERSION: ${{ needs.create-draft-release.outputs.version }}
+        run: |
+          jq --arg v "$NEW_VERSION" \
+            '.version = $v | .bundle.createUpdaterArtifacts = true' \
+            src-tauri/tauri.conf.json > /tmp/tauri.conf.json
+          mv /tmp/tauri.conf.json src-tauri/tauri.conf.json
+
+          jq --arg v "$NEW_VERSION" '.version = $v' web-app/package.json > /tmp/package.json
+          mv /tmp/package.json web-app/package.json
+
+          node scripts/set-cargo-package-version.mjs src-tauri/Cargo.toml "$NEW_VERSION"
+
+      - name: Configure Yarn
+        run: |
+          corepack enable
+          corepack prepare yarn@4.5.3 --activate
+          yarn config set -H enableImmutableInstalls false
+
+      # Yarn 4 keeps packages in its global cache, which `cacheFolder`
+      # resolves to (not .yarn/cache). warm-cache.yml saves it on main.
+      - name: Locate the Yarn cache
+        id: yarn-cache
+        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Yarn cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.yarn-cache.outputs.dir }}
+          key: yarn-v1-${{ runner.os }}-${{ runner.arch }}-4.5.3-${{ hashFiles('.yarnrc.yml', 'yarn.lock', 'extensions/yarn.lock', 'src-tauri/plugins/yarn.lock') }}
+          restore-keys: yarn-v1-${{ runner.os }}-${{ runner.arch }}-4.5.3-
+
+      - name: Install dependencies and build core
+        run: |
+          yarn install
+          yarn build:tauri:plugin:api
+          yarn build:core
+          yarn build:extensions
+
+      - name: Download binaries (bun, uv, cloudflared, sqlite-vec)
+        run: yarn download:bin
+
+      - name: Download the pinned atomic-chat-core release
+        run: yarn download:core
+
+      - name: Exercise the bundled pi and its approval extension
+        run: node scripts/pi-smoke.mjs
+
+      - name: Assert the cloudflared sidecar was bundled
+        # See build-linux-x64.
+        run: |
+          sidecar=src-tauri/resources/bin/cloudflared-aarch64-unknown-linux-gnu
+          if [ ! -x "$sidecar" ]; then
+            echo "::error::$sidecar is missing or not executable after yarn download:bin."
+            exit 1
+          fi
+          echo "cloudflared present: $(ls -l "$sidecar")"
+
+      - name: Assert sqlite-vec was bundled
+        # See build-linux-x64.
+        run: |
+          if [ ! -f src-tauri/resources/bin/sqlite-vec.so ]; then
+            echo "::error::sqlite-vec.so not found after yarn download:bin."
+            echo "          Vector DB ANN acceleration would be missing from the AppImage."
+            echo "          Check the previous step's logs for the sqlite-vec download failure."
+            exit 1
+          fi
+          echo "sqlite-vec.so present: $(ls -l src-tauri/resources/bin/sqlite-vec.so)"
+
+      - name: Download upstream llamacpp backend (ggml-org/llama.cpp, linux-cpu-arm64)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: make download-llamacpp-upstream-backend
+
+      # The web bundle is built once, by `tauri build` itself
+      # (`beforeBuildCommand`) — see "Build app" below.
+      - name: Generate icons
+        run: yarn build:icon
+
+      - name: Copy assets to Tauri
+        run: yarn copy:assets:tauri
+
+      # What `make build-cli` does on Linux, which `yarn build:tauri:linux*`
+      # ran again before: check the downloaded core pair runs.
+      - name: Check the core pair runs (Linux)
+        run: node scripts/download-core.mjs --verify-only
+
+      - name: Build app (AppImage)
+        env:
+          # ATO-113: source-map generation + @sentry/vite-plugin push peak heap
+          # past Node's ~2GB default.
+          NODE_OPTIONS: "--max-old-space-size=8192"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          POSTHOG_KEY: ${{ secrets.POSTHOG_KEY }}
+          POSTHOG_HOST: ${{ secrets.POSTHOG_HOST }}
+          SENTRY_DSN_DESKTOP: ${{ secrets.SENTRY_DSN_DESKTOP }}
+          # The web bundle that ships is built here (see build-macos).
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_ENVIRONMENT: production
+          SENTRY_RELEASE: ${{ github.sha }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT_FRONTEND: ${{ secrets.SENTRY_PROJECT_FRONTEND }}
+          NO_STRIP: "1"
+        # The tail of `yarn build:tauri:linux:arm64`; see build-linux-x64.
+        run: |
+          ./src-tauri/build-utils/shim-linuxdeploy.sh yarn tauri build --config src-tauri/tauri.linux-arm64.conf.json --bundles appimage,deb
+          ./src-tauri/build-utils/buildAppImage.sh
+
+      # See build-linux-x64.
+      - name: Stage the Linux packages
+        id: stage
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          deb="$(ls src-tauri/target/release/bundle/deb/*.deb | head -1)"
+          node scripts/linux-packages.mjs stage --arch aarch64 --tauri-deb "$deb" --out dist/linux-stage
+          tar -C dist/linux-stage --zstd -cf linux-stage-aarch64.tar.zst aarch64
+
+      - name: Hand the stage to linux-packages
+        if: steps.stage.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-stage-aarch64
+          path: linux-stage-aarch64.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+
+      - name: Upload Rust debug files to Sentry (Linux ARM64)
+        continue-on-error: true
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT_DESKTOP: ${{ secrets.SENTRY_PROJECT_DESKTOP }}
+        run: |
+          if [ -z "$SENTRY_AUTH_TOKEN" ] || [ -z "$SENTRY_ORG" ] || [ -z "$SENTRY_PROJECT_DESKTOP" ]; then
+            echo "Sentry secrets absent — skipping debug-file upload."
+            exit 0
+          fi
+          npx @sentry/cli@^2 debug-files upload \
+            --org "$SENTRY_ORG" --project "$SENTRY_PROJECT_DESKTOP" \
+            src-tauri/target/release
+
+      - name: Recreate updater signature after AppImage repackage
+        # See build-linux-x64: buildAppImage.sh replaces the signed AppImage.
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          for app in src-tauri/target/release/bundle/appimage/*.AppImage; do
+            [ -f "$app" ] || continue
+            sigfile="${app}.sig"
+            if [ -f "$sigfile" ]; then
+              rm "$sigfile"
+              echo "Removed stale .sig: $sigfile"
+            fi
+            echo "Recreating updater signature for: $(basename "$app")"
+            yarn tauri signer sign \
+              --private-key "$TAURI_SIGNING_PRIVATE_KEY" \
+              --password "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" \
+              "$app"
+            echo "Created new .sig for: $(basename "$app")"
+          done
+
+      - name: Collect artifact metadata
+        id: metadata
+        run: |
+          cd src-tauri/target/release/bundle/appimage
+          echo "=== bundle/appimage/ contents ==="
+          ls -la
+          APPIMAGE_NAME=$(ls *.AppImage | head -1)
+          if [ -z "$APPIMAGE_NAME" ]; then
+            echo "ERROR: no .AppImage produced"
+            exit 1
+          fi
+          LINUX_SIG=""
+          if [ -f "${APPIMAGE_NAME}.sig" ]; then
+            LINUX_SIG=$(cat "${APPIMAGE_NAME}.sig")
+          else
+            echo "Warning: no ${APPIMAGE_NAME}.sig (Tauri updater signature missing)"
+          fi
+          echo "appimage_name=${APPIMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "linux_sig=${LINUX_SIG}" >> "$GITHUB_OUTPUT"
+
+      # No gate of its own (see above), so this job uploads directly; same-named
+      # assets are replaced, so a re-run can upload again.
+      - name: Upload the AppImage and its updater signature to the draft
+        uses: ./.github/actions/upload-draft-assets
+        with:
+          release-id: ${{ needs.create-draft-release.outputs.release_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          files: |
+            src-tauri/target/release/bundle/appimage/${{ steps.metadata.outputs.appimage_name }}
+            ${{ steps.metadata.outputs.linux_sig != '' && format('src-tauri/target/release/bundle/appimage/{0}.sig', steps.metadata.outputs.appimage_name) || '' }}
+
+      - name: Build summary
+        if: always()
+        uses: ./.github/actions/build-summary
+        with:
+          rust-cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+          files: |
+            src-tauri/target/release/Atomic-Chat
+            src-tauri/target/release/bundle/appimage/*.AppImage
+
+  # ──────────────────────────────────────────────────────────────
+  # Uploads  (a platform reaches the draft only when its build AND its gate passed)
+  # ──────────────────────────────────────────────────────────────
+  # The build jobs hand their release files over as Actions artifacts. An
+  # upload job runs only when its build, its gate and the draft all
+  # succeeded (the default `if: success()`), so a red gate keeps that
+  # platform's installers out of the draft and out of latest.json. Re-running
+  # just a failed gate or upload re-uses the build's artifact instead of
+  # compiling again.
+  upload-macos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [create-draft-release, build-macos, gate-macos]
+    outputs:
+      mac_sig: ${{ steps.metadata.outputs.mac_sig }}
+      tar_name: ${{ steps.metadata.outputs.tar_name }}
+    steps:
+      # For the local upload action.
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch the release files of build-macos
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build-macos.outputs.artifact }}
+          path: release-files
+
+      - name: Check the files and read the updater signature
+        id: metadata
+        run: |
+          cd release-files
+          ls -la
+          TAR_NAME="Atomic Chat.app.tar.gz"
+          ZIP_NAME="$(ls atomic-chat-mac-universal-*.zip | head -1)"
+          DMG_NAME="$(ls *.dmg | head -1)"
+          if [ ! -s "$TAR_NAME" ] || [ ! -s "$TAR_NAME.sig" ] || [ -z "$ZIP_NAME" ] || [ -z "$DMG_NAME" ]; then
+            echo "::error::build-macos's artifact lacks the .zip, the .dmg, the updater .tar.gz or its .sig."
+            exit 1
+          fi
+          echo "mac_sig=$(cat "$TAR_NAME.sig")" >> "$GITHUB_OUTPUT"
+          echo "tar_name=${TAR_NAME}" >> "$GITHUB_OUTPUT"
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
+          echo "dmg_name=${DMG_NAME}" >> "$GITHUB_OUTPUT"
+
+      # The .sig stays out of the assets, as before: its text is in latest.json.
+      - name: Upload to the draft
+        uses: ./.github/actions/upload-draft-assets
+        with:
+          release-id: ${{ needs.create-draft-release.outputs.release_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          files: |
+            release-files/${{ steps.metadata.outputs.zip_name }}
+            release-files/${{ steps.metadata.outputs.dmg_name }}
+            release-files/${{ steps.metadata.outputs.tar_name }}
+
+  upload-windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [create-draft-release, build-windows, gate-windows]
+    outputs:
+      win_sig: ${{ steps.metadata.outputs.win_sig }}
+      exe_name: ${{ steps.metadata.outputs.exe_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch the release files of build-windows
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build-windows.outputs.artifact }}
+          path: release-files
+
+      - name: Check the files and read the updater signature
+        id: metadata
+        run: |
+          cd release-files
+          ls -la
+          EXE_NAME="$(ls *-setup.exe | head -1)"
+          MSI_NAME="$(ls *.msi | head -1)"
+          if [ -z "$EXE_NAME" ] || [ -z "$MSI_NAME" ]; then
+            echo "::error::build-windows's artifact lacks the NSIS installer or the MSI."
+            exit 1
+          fi
+          WIN_SIG="$(cat "${EXE_NAME}.sig" 2>/dev/null || echo "")"
+          # Present on tag pushes and when build_windows_msstore was ticked.
+          MSSTORE_NAME="$(ls *_msstore.exe 2>/dev/null | head -1)"
+          echo "exe_name=${EXE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "msi_name=${MSI_NAME}" >> "$GITHUB_OUTPUT"
+          echo "win_sig=${WIN_SIG}" >> "$GITHUB_OUTPUT"
+          echo "msstore_name=${MSSTORE_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to the draft
+        uses: ./.github/actions/upload-draft-assets
+        with:
+          release-id: ${{ needs.create-draft-release.outputs.release_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          files: |
+            release-files/${{ steps.metadata.outputs.exe_name }}
+            release-files/${{ steps.metadata.outputs.msi_name }}
+            ${{ steps.metadata.outputs.win_sig != '' && format('release-files/{0}.sig', steps.metadata.outputs.exe_name) || '' }}
+            ${{ steps.metadata.outputs.msstore_name != '' && format('release-files/{0}', steps.metadata.outputs.msstore_name) || '' }}
+
+  upload-linux-x64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [create-draft-release, build-linux-x64, gate-linux]
+    outputs:
+      linux_sig: ${{ steps.metadata.outputs.linux_sig }}
+      appimage_name: ${{ steps.metadata.outputs.appimage_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch the release files of build-linux-x64
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build-linux-x64.outputs.artifact }}
+          path: release-files
+
+      - name: Check the files and read the updater signature
+        id: metadata
+        run: |
+          cd release-files
+          ls -la
+          APPIMAGE_NAME="$(ls *.AppImage | head -1)"
+          if [ -z "$APPIMAGE_NAME" ]; then
+            echo "::error::build-linux-x64's artifact lacks the AppImage."
+            exit 1
+          fi
+          LINUX_SIG="$(cat "${APPIMAGE_NAME}.sig" 2>/dev/null || echo "")"
+          echo "appimage_name=${APPIMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "linux_sig=${LINUX_SIG}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to the draft
+        uses: ./.github/actions/upload-draft-assets
+        with:
+          release-id: ${{ needs.create-draft-release.outputs.release_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          files: |
+            release-files/${{ steps.metadata.outputs.appimage_name }}
+            ${{ steps.metadata.outputs.linux_sig != '' && format('release-files/{0}.sig', steps.metadata.outputs.appimage_name) || '' }}
+
+  # ──────────────────────────────────────────────────────────────
+  # Linux packages  (deb + rpm per architecture, from the AppImage jobs' stage)
+  # ──────────────────────────────────────────────────────────────
+  # nfpm packs what build-linux-x64 and build-linux-arm64 staged: the very
+  # build the AppImage carries, no rebuild. x64 only after gate-linux passed
+  # (upload-linux-x64 succeeded), as for the AppImage. The rpms are signed
+  # with the packages key (packaging/atomic-chat.asc, shared with eye-cli's
+  # atc); a tag push without the key fails here, a manual test build packs
+  # them unsigned. The apt/dnf repository and the AUR follow the release once
+  # a person publishes it: .github/workflows/linux-repo.yml.
+  linux-packages:
+    if: |
+      always() && needs.create-draft-release.result == 'success' &&
+      (needs.upload-linux-x64.result == 'success' || needs.build-linux-arm64.result == 'success')
+    needs: [create-draft-release, upload-linux-x64, build-linux-arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      signed: ${{ steps.key.outputs.signed }}
+    env:
+      VERSION: ${{ needs.create-draft-release.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # A missing stage means that job's "Stage the Linux packages" step failed.
+      - name: Fetch the x86_64 stage
+        if: needs.upload-linux-x64.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-stage-x86_64
+          path: stage-archives
+
+      - name: Fetch the aarch64 stage
+        if: needs.build-linux-arm64.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-stage-aarch64
+          path: stage-archives
+
+      - name: Unpack the stages
+        run: |
+          set -euo pipefail
+          mkdir -p dist/linux-stage
+          for archive in stage-archives/*.tar.zst; do tar -C dist/linux-stage --zstd -xf "$archive"; done
+          ls dist/linux-stage
+          cat dist/linux-stage/*/deps.json
+
+      - name: Install nfpm (pinned, checksum checked)
+        env:
+          NFPM_VERSION: 2.48.0
+          NFPM_SHA256: 6d7f9a28b2f397934403950fcbba83f598b08d02edbe79a0815b3b4897341750
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/nfpm.tar.gz"
+          curl -fsSLo "$archive" \
+            "https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          echo "$NFPM_SHA256  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" nfpm
+          sudo install "$RUNNER_TEMP/nfpm" /usr/local/bin/nfpm
+
+      - name: Import the packages key (must be packaging/atomic-chat.asc)
+        id: key
+        env:
+          KEY: ${{ secrets.LINUX_PACKAGES_GPG_KEY }}
+          REQUIRED: ${{ github.event_name == 'push' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEY" ]; then
+            if [ "$REQUIRED" = true ]; then echo "::error::the LINUX_PACKAGES_GPG_KEY secret is not set"; exit 1; fi
+            echo "::warning::LINUX_PACKAGES_GPG_KEY is not set: this test build's rpms are unsigned"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          file="$RUNNER_TEMP/packages-key.asc"
+          (umask 077; printf '%s\n' "$KEY" > "$file")
+          fpr() { gpg --show-keys --with-colons "$1" | awk -F: '/^fpr:/ {print $10; exit}'; }
+          if [ "$(fpr "$file")" != "$(fpr packaging/atomic-chat.asc)" ]; then
+            echo "::error::LINUX_PACKAGES_GPG_KEY is not the key in packaging/atomic-chat.asc"; exit 1
+          fi
+          echo "RPM_SIGNING_KEY_FILE=$file" >> "$GITHUB_ENV"
+
+      - name: Build the packages
+        env:
+          NFPM_RPM_PASSPHRASE: ${{ secrets.LINUX_PACKAGES_GPG_PASSPHRASE }}
+        run: node scripts/linux-packages.mjs build --version "$VERSION" --stage dist/linux-stage --out dist/pkg
+
+      - name: Check the packages
+        env:
+          COMPLETE: ${{ github.event_name == 'push' }}
+        run: |
+          set -euo pipefail
+          ls -la dist/pkg
+          # A release carries all four; a manual build may have one architecture.
+          if [ "$COMPLETE" = true ]; then
+            node --input-type=module -e "
+              import { existsSync } from 'node:fs'
+              import { packageAssets } from './scripts/linux-packaging.mjs'
+              const missing = packageAssets(process.env.VERSION).filter((f) => !existsSync('dist/pkg/' + f))
+              if (missing.length) { console.error('::error::missing packages: ' + missing.join(', ')); process.exit(1) }"
+          fi
+          if [ -n "${RPM_SIGNING_KEY_FILE:-}" ]; then
+            sudo apt-get install -y -qq rpm >/dev/null
+            db="$RUNNER_TEMP/rpmdb"
+            mkdir -p "$db"
+            rpmkeys --dbpath "$db" --import packaging/atomic-chat.asc
+            for rpm in dist/pkg/*.rpm; do
+              out="$(rpmkeys --dbpath "$db" --checksig "$rpm")"
+              echo "$out"
+              case "$out" in *'signatures OK'*) ;; *) echo "::error::$rpm is not signed by the packages key"; exit 1 ;; esac
+            done
+          fi
+          {
+            echo 'FILES<<EOF'
+            ls dist/pkg/atomic-chat_*
+            echo 'EOF'
+          } >> "$GITHUB_ENV"
+
+      - name: Hand the packages to smoke-linux-packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: dist/pkg/atomic-chat_*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+
+      - name: Upload to the draft
+        uses: ./.github/actions/upload-draft-assets
+        with:
+          release-id: ${{ needs.create-draft-release.outputs.release_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          files: ${{ env.FILES }}
+
+  # Each package installed the way README.md says, in a clean container of the
+  # distro: apt and dnf from a repository of these packages served on loopback
+  # (its metadata signed with a throwaway key), Arch by building the AUR
+  # PKGBUILD against them. scripts/smoke-linux-package.sh holds the checks. It
+  # gates nothing automatically: whoever publishes the draft looks for green.
+  smoke-linux-packages:
+    needs: [create-draft-release, linux-packages]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # x86-64 needs glibc 2.34, arm64 2.38 (its bundled llama.cpp): the oldest each supports.
+          - { runner: ubuntu-latest, arch: amd64, image: 'debian:12', manager: apt }
+          - { runner: ubuntu-latest, arch: amd64, image: 'ubuntu:22.04', manager: apt }
+          - { runner: ubuntu-latest, arch: amd64, image: 'ubuntu:24.04', manager: apt }
+          - { runner: ubuntu-latest, arch: amd64, image: 'fedora:44', manager: dnf }
+          - { runner: ubuntu-latest, arch: amd64, image: 'archlinux:latest', manager: pacman }
+          - { runner: ubuntu-24.04-arm, arch: arm64, image: 'debian:13', manager: apt }
+          - { runner: ubuntu-24.04-arm, arch: arm64, image: 'fedora:44', manager: dnf }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.create-draft-release.outputs.version }}
+      IMAGE: ${{ matrix.image }}
+      MANAGER: ${{ matrix.manager }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Fetch the packages
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: pkg
+
+      - name: Skip an architecture this run did not build
+        id: present
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          if ls pkg/atomic-chat_*_"$ARCH".deb >/dev/null 2>&1; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::no $ARCH packages in this run"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Serve a repository of the packages on loopback
+        if: steps.present.outputs.run == 'true' && matrix.manager != 'pacman'
+        env:
+          SIGNED: ${{ needs.linux-packages.outputs.signed }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dpkg-dev apt-utils createrepo-c >/dev/null
+          gpg --batch --passphrase '' --quick-gen-key 'atomic-chat smoke <smoke@invalid>' rsa3072 sign 1d
+          smoke="$(gpg --list-keys --with-colons smoke@invalid | awk -F: '/^fpr:/ {print $10; exit}')"
+          keys="$smoke"
+          flags=()
+          # Signed rpms are checked against the real key, as users' dnf does; a test build's are unsigned.
+          if [ "$SIGNED" = true ]; then
+            gpg --batch --import packaging/atomic-chat.asc
+            keys="$keys,$(gpg --show-keys --with-colons packaging/atomic-chat.asc | awk -F: '/^fpr:/ {print $10; exit}')"
+          else
+            flags+=(--unsigned-packages)
+          fi
+          node scripts/linux-repo.mjs build --assets pkg --key "$smoke" --publish-keys "$keys" --out site \
+            --base-url http://127.0.0.1:8766 "${flags[@]}"
+          node scripts/linux-repo.mjs readme --block "$MANAGER" --base-url http://127.0.0.1:8766 > install-commands.sh
+          python3 -m http.server 8766 --bind 127.0.0.1 --directory site >/dev/null 2>&1 &
+          sleep 2
+
+      - name: Render the AUR PKGBUILD against the packages
+        if: steps.present.outputs.run == 'true' && matrix.manager == 'pacman'
+        # --partial: a manual build may lack the aarch64 deb, which an x86_64 container never fetches.
+        run: node scripts/linux-packages.mjs pkgbuild --version "$VERSION" --assets pkg --source-base file:///w/pkg --out aur --partial
+
+      - name: Install and check in the container
+        if: steps.present.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          input=/w/install-commands.sh
+          if [ "$MANAGER" = pacman ]; then input=/w/aur; fi
+          docker run --rm --network host -v "$PWD:/w:ro" "$IMAGE" sh /w/scripts/smoke-linux-package.sh "$MANAGER" "$VERSION" "$input"
+
+  # ──────────────────────────────────────────────────────────────
+  # Tauri updater manifest  (macOS + Windows + Linux; tolerant of any being skipped)
+  # ──────────────────────────────────────────────────────────────
+  publish-latest-json:
+    if: |
+      always() && needs.create-draft-release.result == 'success' &&
+      (needs.upload-macos.result == 'success' || needs.upload-windows.result == 'success' || needs.build-windows-arm64.result == 'success' || needs.upload-linux-x64.result == 'success' || needs.build-linux-arm64.result == 'success')
+    runs-on: ubuntu-latest
+    needs: [create-draft-release, upload-macos, upload-windows, build-windows-arm64, upload-linux-x64, build-linux-arm64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate latest.json for Tauri updater
+        env:
+          VERSION: ${{ needs.create-draft-release.outputs.version }}
+          MAC_SIG: ${{ needs.upload-macos.outputs.mac_sig }}
+          TAR_NAME: ${{ needs.upload-macos.outputs.tar_name }}
+          MAC_RESULT: ${{ needs.upload-macos.result }}
+          WIN_SIG: ${{ needs.upload-windows.outputs.win_sig }}
+          EXE_NAME: ${{ needs.upload-windows.outputs.exe_name }}
+          WIN_RESULT: ${{ needs.upload-windows.result }}
+          WIN_ARM_SIG: ${{ needs.build-windows-arm64.outputs.win_sig }}
+          WIN_ARM_EXE_NAME: ${{ needs.build-windows-arm64.outputs.exe_name }}
+          WIN_ARM_RESULT: ${{ needs.build-windows-arm64.result }}
+          LINUX_SIG: ${{ needs.upload-linux-x64.outputs.linux_sig }}
+          APPIMAGE_NAME: ${{ needs.upload-linux-x64.outputs.appimage_name }}
+          LINUX_RESULT: ${{ needs.upload-linux-x64.result }}
+          LINUX_ARM_SIG: ${{ needs.build-linux-arm64.outputs.linux_sig }}
+          LINUX_ARM_APPIMAGE_NAME: ${{ needs.build-linux-arm64.outputs.appimage_name }}
+          LINUX_ARM_RESULT: ${{ needs.build-linux-arm64.result }}
+        run: |
+          # A platform whose job succeeded but left no updater signature gets
+          # no entry: an empty signature is one Tauri's updater rejects.
+          for p in MAC WIN WIN_ARM LINUX LINUX_ARM; do
+            result_var="${p}_RESULT"; sig_var="${p}_SIG"
+            if [ "${!result_var}" = success ] && [ -z "${!sig_var}" ]; then
+              echo "::warning::$p succeeded without an updater signature; leaving it out of latest.json."
+              printf -v "$result_var" '%s' no-signature
+            fi
+          done
+          if ! printf '%s\n' "$MAC_RESULT" "$WIN_RESULT" "$WIN_ARM_RESULT" "$LINUX_RESULT" "$LINUX_ARM_RESULT" | grep -qx success; then
+            echo "::error::No platform is ready for latest.json; not uploading an empty manifest."
+            exit 1
+          fi
+
+          PUB_DATE=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
+          DARWIN_URL="https://github.com/AtomicBot-ai/Atomic-Chat/releases/download/v${VERSION}/${TAR_NAME// /.}"
+          WIN_URL="https://github.com/AtomicBot-ai/Atomic-Chat/releases/download/v${VERSION}/${EXE_NAME// /.}"
+          WIN_ARM_URL="https://github.com/AtomicBot-ai/Atomic-Chat/releases/download/v${VERSION}/${WIN_ARM_EXE_NAME// /.}"
+          LINUX_URL="https://github.com/AtomicBot-ai/Atomic-Chat/releases/download/v${VERSION}/${APPIMAGE_NAME// /.}"
+          LINUX_ARM_URL="https://github.com/AtomicBot-ai/Atomic-Chat/releases/download/v${VERSION}/${LINUX_ARM_APPIMAGE_NAME// /.}"
+
+          # Fill in the platform blocks only for jobs that actually
+          # succeeded; delete the others so Tauri's updater doesn't see a
+          # half-populated entry and try to fetch an empty URL.
+          jq --arg version "$VERSION" \
+             --arg pub_date "$PUB_DATE" \
+             --arg darwin_sig "$MAC_SIG" \
+             --arg darwin_url "$DARWIN_URL" \
+             --arg win_sig "$WIN_SIG" \
+             --arg win_url "$WIN_URL" \
+             --arg win_arm_sig "$WIN_ARM_SIG" \
+             --arg win_arm_url "$WIN_ARM_URL" \
+             --arg linux_sig "$LINUX_SIG" \
+             --arg linux_url "$LINUX_URL" \
+             --arg linux_arm_sig "$LINUX_ARM_SIG" \
+             --arg linux_arm_url "$LINUX_ARM_URL" \
+             --arg mac_result "$MAC_RESULT" \
+             --arg win_result "$WIN_RESULT" \
+             --arg win_arm_result "$WIN_ARM_RESULT" \
+             --arg linux_result "$LINUX_RESULT" \
+             --arg linux_arm_result "$LINUX_ARM_RESULT" \
+             '.version = $version
+              | .pub_date = $pub_date
+              | (if $mac_result == "success" then
+                  .platforms["darwin-aarch64"].signature = $darwin_sig
+                  | .platforms["darwin-aarch64"].url = $darwin_url
+                  | .platforms["darwin-x86_64"].signature = $darwin_sig
+                  | .platforms["darwin-x86_64"].url = $darwin_url
+                else
+                  del(.platforms["darwin-aarch64"])
+                  | del(.platforms["darwin-x86_64"])
+                end)
+              | (if $win_result == "success" then
+                  .platforms["windows-x86_64"].signature = $win_sig
+                  | .platforms["windows-x86_64"].url = $win_url
+                else
+                  del(.platforms["windows-x86_64"])
+                end)
+              | (if $win_arm_result == "success" then
+                  .platforms["windows-aarch64"].signature = $win_arm_sig
+                  | .platforms["windows-aarch64"].url = $win_arm_url
+                else
+                  del(.platforms["windows-aarch64"])
+                end)
+              | (if $linux_result == "success" then
+                  .platforms["linux-x86_64"].signature = $linux_sig
+                  | .platforms["linux-x86_64"].url = $linux_url
+                else
+                  del(.platforms["linux-x86_64"])
+                end)
+              | (if $linux_arm_result == "success" then
+                  .platforms["linux-aarch64"].signature = $linux_arm_sig
+                  | .platforms["linux-aarch64"].url = $linux_arm_url
+                else
+                  del(.platforms["linux-aarch64"])
+                end)' \
+             src-tauri/latest.json.template > latest.json
+
+          cat latest.json
+
+      # Every URL in latest.json must name an asset already in the draft, or
+      # the updater would offer a download that 404s.
+      - name: Check latest.json points at assets in the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.create-draft-release.outputs.release_id }}
+        run: |
+          assets="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --jq '.[].name')"
+          missing=0
+          for url in $(jq -r '.platforms[].url' latest.json | sort -u); do
+            name="${url##*/}"
+            if ! grep -qxF "$name" <<< "$assets"; then
+              echo "::error::latest.json points at $name, which is not an asset of the draft."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      # Replaces the latest.json of an earlier attempt, which the plain upload
+      # API refused with "Validation Failed" (v2.2.1's re-run).
+      - name: Upload latest.json to the draft
+        uses: ./.github/actions/upload-draft-assets
+        with:
+          release-id: ${{ needs.create-draft-release.outputs.release_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          files: latest.json
+
+  notify-finish:
+    if: always()
+    runs-on: ubuntu-latest
+    needs: [create-draft-release, gate-macos, build-macos, upload-macos, gate-windows, build-windows, upload-windows, build-windows-arm64, gate-linux, build-linux-x64, upload-linux-x64, build-linux-arm64, publish-latest-json]
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - name: Notify Telegram that the release finished
+        if: env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.create-draft-release.outputs.version }}
+          DRAFT_RESULT: ${{ needs.create-draft-release.result }}
+          # Per platform, the first of its jobs that did not succeed (gate,
+          # then build, then upload/signing), else the last one's result.
+          MAC_RESULT: ${{ needs.gate-macos.result != 'success' && needs.gate-macos.result || needs.build-macos.result != 'success' && needs.build-macos.result || needs.upload-macos.result }}
+          WIN_RESULT: ${{ needs.gate-windows.result != 'success' && needs.gate-windows.result || needs.build-windows.result != 'success' && needs.build-windows.result || needs.upload-windows.result }}
+          WIN_ARM_RESULT: ${{ needs.build-windows-arm64.result }}
+          LINUX_RESULT: ${{ needs.gate-linux.result != 'success' && needs.gate-linux.result || needs.build-linux-x64.result != 'success' && needs.build-linux-x64.result || needs.upload-linux-x64.result }}
+          LINUX_ARM_RESULT: ${{ needs.build-linux-arm64.result }}
+          LATEST_JSON_RESULT: ${{ needs.publish-latest-json.result }}
+        run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          icon() {
+            case "$1" in
+              success) echo "✅" ;;
+              failure) echo "❌" ;;
+              cancelled) echo "⏹" ;;
+              *) echo "⏭" ;;
+            esac
+          }
+          results="$DRAFT_RESULT $MAC_RESULT $WIN_RESULT $WIN_ARM_RESULT $LINUX_RESULT $LINUX_ARM_RESULT $LATEST_JSON_RESULT"
+          case "$results" in
+            *failure*) head="❌ <b>Atomic Chat v$VERSION</b>: сборка упала" ;;
+            *cancelled*) head="⏹ <b>Atomic Chat v$VERSION</b>: сборка отменена" ;;
+            *) head="✅ <b>Atomic Chat v$VERSION</b>: сборка завершена" ;;
+          esac
+          # A draft's URL (`releases/tag/untagged-…`) changes whenever the draft is edited, and this
+          # run edits it after creating it (enrich-release-notes rewrites the notes): the URL
+          # create-draft-release reported is dead by now. Ask for the current one; the releases page
+          # is the fallback.
+          release_url=""
+          if [ -n "$VERSION" ]; then
+            release_url="$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json url -q .url 2>/dev/null || true)"
+            [ -n "$release_url" ] || release_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
+          fi
+          links="<a href=\"$run_url\">Билд</a>"
+          [ -n "$release_url" ] && links="$links · <a href=\"$release_url\">Draft-релиз</a>"
+          text="$(printf '%s\n' \
+            "$head" \
+            "$(icon "$MAC_RESULT") macOS  $(icon "$WIN_RESULT") Windows  $(icon "$WIN_ARM_RESULT") Windows-ARM64  $(icon "$LINUX_RESULT") Linux  $(icon "$LINUX_ARM_RESULT") Linux-ARM64" \
+            "$(icon "$LATEST_JSON_RESULT") latest.json (автообновление)" \
+            "$links")"
+          curl -fsS -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" \
+            --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \
+            --data-urlencode "text=$text" \
+            -d parse_mode=HTML -d disable_web_page_preview=true > /dev/null

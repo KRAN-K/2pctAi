@@ -1,0 +1,57 @@
+{
+  "downloading": "Загрузка…",
+  "skip": "Пропустить",
+  "localStep": {
+    "importFailed": "Не удалось импортировать модель"
+  },
+  "cloudStep": {
+    "trigger": "Добавить облачного провайдера",
+    "galleryTitle": "Добавление облачного провайдера",
+    "galleryDescription": "Подключите API-ключ и начните общение сразу — ничего не нужно скачивать.",
+    "modelCountOne": "1 модель",
+    "modelCountOther": "Моделей: {{count}}",
+    "keyOnly": "Подключение по API-ключу",
+    "subscriptionOnly": "Подписка — вход в аккаунт, без API-ключа",
+    "subscriptionDescription": "Войдите в аккаунт ChatGPT вместо ввода API-ключа.",
+    "subscriptionConnect": "Войти в браузере",
+    "subscriptionWaiting": "Завершите вход в ChatGPT в браузере и вернитесь сюда.",
+    "subscriptionProtected": "Вход выполняется в системном браузере, токен остаётся на этом устройстве.",
+    "empty": "Сейчас нет доступных облачных провайдеров.",
+    "keyTitle": "Подключение {{provider}}",
+    "keyDescription": "Вставьте API-ключ, чтобы подключить провайдера.",
+    "keyLabel": "API-ключ",
+    "keyPlaceholder": "Вставьте API-ключ",
+    "keyProtected": "Ключ хранится на этом устройстве и передаётся только провайдеру.",
+    "showKey": "Показать ключ",
+    "hideKey": "Скрыть ключ",
+    "saveKey": "Сохранить ключ",
+    "saveFailed": "Не удалось сохранить API-ключ",
+    "saved": "{{provider}} подключён",
+    "checkingKey": "Проверка ключа…",
+    "saveAnyway": "Всё равно сохранить",
+    "keyRejected": "{{provider}} не принял этот API-ключ.",
+    "savedUnverified": "Ключ {{provider}} сохранён, но не проверен",
+    "subscriptionTrigger": "Подключить подписку ChatGPT",
+    "sectionTitle": "Или подключите облачную модель",
+    "subscriptionTitle": "Подписка ChatGPT",
+    "subscriptionHint": "Вход через аккаунт, без API-ключа",
+    "providerTitle": "Облачный провайдер",
+    "providerHint": "Свой ключ OpenRouter, Anthropic, Gemini или OpenAI",
+    "connect": "Подключить",
+    "add": "Добавить"
+  },
+  "recommend": {
+    "title": "Рекомендуемые модели",
+    "whyComfortable": "{{size}} — помещается в {{budget}} {{pool}} с запасом на длинный контекст.",
+    "whyTight": "{{size}} — помещается в {{budget}} {{pool}}, но на длинные диалоги места останется мало.",
+    "whySpills": "{{size}} — больше, чем {{budget}} {{pool}}: запустится, но медленнее.",
+    "whyWontLoad": "{{size}} — не влезает в {{budget}} {{pool}}.",
+    "whyCpuOnly": "{{size}} — видеокарта не найдена, это самая быстрая модель для вашего процессора.",
+    "whyUnknown": "{{size}} — лёгкая быстрая модель, запускается почти везде.",
+    "pool": {
+      "unified": "объединённой памяти",
+      "vram": "видеопамяти",
+      "system": "оперативной памяти"
+    }
+  }
+}

@@ -1,0 +1,521 @@
+{
+  "page": {
+    "title": "Images",
+    "subtitle": "Créez, transformez, modifiez et agrandissez des images en local",
+    "loading": "Préparation en cours…"
+  },
+  "workflow": {
+    "create": {
+      "label": "Créer",
+      "title": "Créer des images",
+      "hint": "Générer une nouvelle image à partir d'un prompt"
+    },
+    "transform": {
+      "label": "Transformer",
+      "title": "Transformer",
+      "hint": "Redessiner une image d'après votre prompt"
+    },
+    "inpaint": {
+      "label": "Retoucher",
+      "title": "Retoucher",
+      "hint": "Régénérer une zone peinte"
+    },
+    "extend": {
+      "label": "Étendre",
+      "title": "Étendre",
+      "hint": "Agrandir le canevas et remplir les bords"
+    },
+    "upscale": {
+      "label": "Agrandir",
+      "title": "Agrandir",
+      "hint": "Agrandir une image et en recréer les détails"
+    },
+    "reference": {
+      "label": "Référence",
+      "title": "Référence",
+      "hint": "Générer en s'appuyant sur une image de référence"
+    },
+    "edit": {
+      "label": "Modifier",
+      "title": "Modifier",
+      "hint": "Modifier une image avec une instruction"
+    },
+    "choose": "Mode",
+    "unavailable": "Le modèle chargé ne peut pas faire cela",
+    "unavailableSelected": "Le modèle sélectionné ne peut pas faire cela",
+    "compatibleModelTitle": "{{workflow}} nécessite un modèle compatible",
+    "compatibleModelDescription": "Choisissez ci-dessous un modèle qui prend en charge ce workflow, puis téléchargez-le ou lancez-le.",
+    "chooseCompatibleModel": "Choisir un modèle"
+  },
+  "setup": {
+    "done": "Terminé",
+    "doneBlocked": "Installez d'abord le moteur et au moins un modèle.",
+    "engine": {
+      "checking": "Vérification…",
+      "unsupported": "Il n'existe pas encore de version du moteur média pour cet ordinateur.",
+      "offline": "Impossible de charger la liste des versions du moteur.",
+      "checkFailed": "Impossible de vérifier quelle version du moteur convient à cet ordinateur.",
+      "retrying": "Nouvelle tentative… {{attempt}} sur {{total}}",
+      "attempts": "{{count}} tentatives effectuées.",
+      "reason": {
+        "server": "le serveur",
+        "timeout": "Aucune réponse de {{host}} dans le délai imparti. La connexion est lente ou le site est bloqué sur ce réseau.",
+        "timeoutSeconds": "Aucune réponse de {{host}} en {{seconds}} secondes. La connexion est lente ou le site est bloqué sur ce réseau.",
+        "http": "Erreur {{status}} renvoyée par {{host}}. Réessayez dans quelques minutes.",
+        "certificate": "La connexion sécurisée à {{host}} a échoué : son certificat n'a pas été accepté. Un antivirus, un proxy d'entreprise ou une horloge système incorrecte en est généralement la cause.",
+        "unreachable": "Impossible de se connecter à {{host}}. Il n'y a pas de connexion Internet, ou un VPN, un pare-feu, un proxy ou votre fournisseur d'accès bloque le site.",
+        "invalid": "La réponse de {{host}} n'est pas la liste des versions. Une page de connexion Wi-Fi ou un proxy répond peut-être à la place du site."
+      },
+      "failed": "Le moteur n'a pas pu être installé.",
+      "progress": "{{current}} / {{total}} GB",
+      "backend": "{{backend}} · {{tag}}",
+      "note": "Environ 100 MB. Installé dans le dossier de données de l'application."
+    },
+    "model": {
+      "title": "Get an image model",
+      "description": "Pick a model and size that fits your memory. Bigger is slower.",
+      "diskNote": "Les modèles font de 4 à 12 GB. Les fichiers partagés ne sont téléchargés qu'une seule fois."
+    },
+    "ready": {
+      "title": "Prêt à créer",
+      "description": "Un modèle est sur le disque. Appuyez sur Lancer pour le démarrer, ou sur Terminé pour le démarrer plus tard depuis le menu des modèles.",
+      "descriptionRunning": "Le modèle est en cours d'exécution. Appuyez sur Terminé et écrivez votre premier prompt."
+    },
+    "card": {
+      "title": "Créez des images avec l'IA locale",
+      "description": "Transformez du texte en images directement sur votre ordinateur. Pour commencer, installez le moteur média, puis téléchargez un modèle.",
+      "engine": "Installer le moteur média",
+      "downloadModel": "Télécharger un modèle"
+    }
+  },
+  "model": {
+    "installed": "Installé",
+    "available": "Disponible",
+    "download": "Télécharger",
+    "finishDownload": "Terminer le téléchargement",
+    "progress": "{{current}} / {{total}} GB",
+    "downloadFailed": "Impossible de télécharger {{name}}",
+    "loadingCatalog": "Chargement du catalogue de modèles…",
+    "noneInCatalog": "Aucun modèle d'image n'est répertorié pour ce moteur.",
+    "pick": "Sélectionner {{name}} {{quant}}",
+    "sizeGb": "{{size}} GB",
+    "recommended": "Recommandé",
+    "downloaded": "Téléchargé",
+    "incomplete": "Incomplet",
+    "load": "Lancer",
+    "loading": "Démarrage…",
+    "startingToast": "Démarrage du modèle d'image…",
+    "startedToast": "{{name}} est prêt",
+    "startFailed": "Impossible de démarrer {{name}}",
+    "stoppingToast": "Arrêt du modèle d'image…",
+    "stoppedToast": "{{name}} arrêté",
+    "stopFailed": "Impossible d'arrêter {{name}}",
+    "unload": "Arrêter",
+    "loaded": "Actif",
+    "readyToLoad": "Démarre à la première génération",
+    "notInstalled": "Non téléchargé",
+    "remove": "Supprimer",
+    "removeTitle": "Supprimer {{name}} ({{quant}}) ?",
+    "removeDescription": "Le fichier du modèle est supprimé. Les fichiers annexes partagés avec d'autres modèles sont conservés.",
+    "removeFailed": "Le modèle n'a pas pu être supprimé",
+    "selector": "Modèle",
+    "none": "Aucun modèle sélectionné",
+    "change": "Changer",
+    "select": "Sélectionner un modèle d'image",
+    "selectorHint": "Choisissez le checkpoint utilisé pour la génération. Les modèles absents du disque sont d'abord téléchargés.",
+    "notForWorkflow": "Incompatible avec {{workflow}}"
+  },
+  "plan": {
+    "title": "Télécharger {{name}} · {{quant}}",
+    "description": "Ces fichiers sont nécessaires. Ceux déjà présents sur le disque sont ignorés.",
+    "kind": {
+      "transformer": "Modèle",
+      "vae": "VAE",
+      "text_encoder": "Encodeur de texte"
+    },
+    "present": "Sur le disque",
+    "sizeGb": "{{size}} GB",
+    "total": "{{missing}} GB à télécharger ({{total}} GB au total).",
+    "gatedHint": "Ce modèle est en accès restreint sur Hugging Face. Ajoutez un jeton disposant de l'accès dans les",
+    "gatedLink": "paramètres généraux.",
+    "download": "Télécharger"
+  },
+  "download": {
+    "finishingModel": "Vérification du modèle d'image",
+    "finishingEngine": "Finalisation du moteur média",
+    "checkingFiles": "Vérification des fichiers téléchargés…",
+    "readyAfterCheck": "Prêt à l'emploi après cette vérification.",
+    "modelReady": "Le modèle d'image est prêt",
+    "engineReady": "Le moteur média est prêt"
+  },
+  "form": {
+    "prompt": "Prompt",
+    "promptPlaceholder": "Décrivez l'image…",
+    "shortcut": "Ctrl+Enter pour générer",
+    "shortcutMac": "⌘ Enter pour générer",
+    "negativePrompt": "Prompt négatif",
+    "negativePlaceholder": "Ce qu'il faut éviter…",
+    "advanced": "Advanced",
+    "reset": "Réinitialiser",
+    "steps": "Étapes",
+    "cfgScale": "Échelle CFG",
+    "cfgScaleHint": "Le degré de fidélité au prompt. Plus la valeur est élevée, plus le suivi est strict et la convergence lente.",
+    "guidance": "Guidage",
+    "guidanceHint": "Intensité du guidage distillé pour les modèles de type FLUX.",
+    "seed": "Graine",
+    "seedPlaceholder": "Aléatoire",
+    "seedRandom": "Nouvelle graine aléatoire",
+    "seedLock": "Verrouiller la graine",
+    "seedUnlock": "Déverrouiller la graine",
+    "batchSize": "Taille du lot",
+    "runs": "Exécutions",
+    "generate": "Générer",
+    "generateCount": "Générer {{count}} images",
+    "stop": "Arrêter",
+    "stopping": "Arrêt…",
+    "starting": "Démarrage du modèle…",
+    "disabled": {
+      "noEngine": "Installez d'abord le moteur média.",
+      "noModel": "Téléchargez d'abord un modèle d'image.",
+      "modelLoading": "Le modèle est encore en cours de chargement.",
+      "emptyPrompt": "Écrivez d'abord un prompt.",
+      "busy": "Une génération est déjà en cours.",
+      "noSource": "Choisissez d'abord une image source.",
+      "noMask": "Peignez d'abord la zone à modifier.",
+      "noSides": "Choisissez au moins un côté à étendre.",
+      "unsupportedWorkflow": "Le modèle chargé ne peut pas exécuter ce workflow."
+    },
+    "negativeHint": "Ce dont l'image doit s'éloigner. Utilisé uniquement lorsque le guidage est supérieur à 1.",
+    "stepsHint": "Passes de débruitage. Davantage de passes ralentit la génération et aide rarement au-delà de la valeur par défaut du modèle.",
+    "batchSizeHint": "Images rendues en une seule passe. Plus rapide qu'une par une, mais utilise plus de mémoire.",
+    "runsHint": "Répète la génération, une exécution après l'autre. Chaque exécution utilise la graine suivante.",
+    "seedHint": "Laissez vide pour une nouvelle graine aléatoire à chaque exécution.",
+    "advancedHint": "Options de chargement. Elles s'appliquent au prochain chargement du modèle.",
+    "mediaSettings": "More in Media settings",
+    "resetHint": "Rétablit les paramètres par défaut du modèle. Le prompt est conservé.",
+    "memory": "Mémoire",
+    "memoryHint": "Emplacement des poids pendant la génération. Auto choisit selon la taille du modèle et cet ordinateur ; le déchargement libère de la mémoire GPU au détriment de la vitesse.",
+    "memoryAuto": "Auto",
+    "memoryNone": "Garder sur le GPU",
+    "memoryGroup": "Décharger les poids",
+    "memoryModel": "Tout décharger",
+    "engineHint": "Le moteur de rendu utilisé pour la génération.",
+    "evictChat": "Free chat model",
+    "sourceImage": "Image source",
+    "referenceImage": "Image de référence",
+    "dropzone": "Cliquez ou déposez une image",
+    "imageFiles": "Images",
+    "removeImage": "Retirer l'image",
+    "replaceImage": "Remplacer l'image",
+    "sourceUnreadable": "L'image n'a pas pu être utilisée",
+    "sourceSize": "{{width}}×{{height}}",
+    "mask": "Masque",
+    "maskHint": "Peignez par-dessus ce qui doit changer. Tout le reste est conservé.",
+    "clearMask": "Effacer le masque",
+    "brushSize": "Taille du pinceau",
+    "strength": "Intensité",
+    "strengthHint": "Dans quelle mesure l'image est redessinée. Une valeur basse conserve la source ; 1 repart de zéro à partir du bruit.",
+    "expandBy": "Étendre de",
+    "expandHint": "De combien chaque côté choisi s'agrandit, en pourcentage de la source.",
+    "sides": "Côtés",
+    "side": {
+      "top": "Haut",
+      "bottom": "Bas",
+      "left": "Gauche",
+      "right": "Droite"
+    },
+    "scale": "Échelle",
+    "scaleHint": "Combien de fois plus grand. Limité par la taille maximale du modèle.",
+    "detailStrength": "Intensité des détails",
+    "detailStrengthHint": "Quantité de nouveaux détails ajoutés à l'image agrandie. Plus la valeur est élevée, plus le résultat s'éloigne de la source.",
+    "addReference": "Ajouter une autre référence",
+    "referenceN": "Référence {{index}}",
+    "removeReference": "Retirer la référence {{index}}",
+    "instruction": "Instruction",
+    "instructionPlaceholder": "Décrivez la modification, par ex. rendre le ciel orange comme au coucher du soleil",
+    "outputSize": "Sortie {{width}}×{{height}}",
+    "fromGallery": "ou choisir dans la galerie",
+    "galleryPickerTitle": "Choisir dans la galerie",
+    "galleryPickerDescription": "Cliquez sur une image pour l'utiliser.",
+    "galleryPickerEmpty": "Aucune image dans la galerie pour l'instant.",
+    "addReferenceFromGallery": "Ajouter une référence depuis la galerie"
+  },
+  "size": {
+    "title": "Taille",
+    "megapixels": "{{mp}} MP",
+    "aspect": {
+      "square": "Carré",
+      "photo": "Photo",
+      "landscape": "Paysage",
+      "widescreen": "Grand écran",
+      "ultrawide": "Ultra-large",
+      "custom": "Personnalisé"
+    },
+    "width": "Largeur",
+    "height": "Hauteur",
+    "longEdge": "Grand côté",
+    "portrait": "Portrait",
+    "landscape": "Paysage",
+    "aspectRatio": "Proportions",
+    "aspectHint": "La forme de l'image. Inverser bascule entre paysage et portrait ; Personnalisé permet de choisir librement la largeur et la hauteur.",
+    "resolution": "Résolution",
+    "resolutionHint": "Largeur et hauteur en pixels, dans la plage acceptée par le modèle chargé.",
+    "resolutionPresetHint": "Taille en pixels pour ces proportions. Choisissez Personnalisé pour saisir n'importe quelle largeur et hauteur.",
+    "flip": "Inverser largeur et hauteur",
+    "toPortrait": "Passer en portrait",
+    "toLandscape": "Passer en paysage",
+    "squareNoFlip": "Les images carrées ont la même largeur et la même hauteur.",
+    "presets": "Préréglages {{label}}"
+  },
+  "progress": {
+    "label": "Progression de la génération",
+    "stopping": "Arrêt du moteur de rendu…",
+    "step": "Étape {{step}}/{{total}}",
+    "eta": "~{{seconds}} s",
+    "generatingImage": "Génération de l'image",
+    "elapsed": "{{seconds}} s",
+    "finalizingImage": "Finalisation de l'image…",
+    "image": "image {{index}} sur {{total}}",
+    "run": "exécution {{run}} sur {{total}}",
+    "phase": {
+      "queued": "En file d'attente",
+      "encoding": "Encodage du prompt…",
+      "sampling": "Échantillonnage…",
+      "decoding": "Décodage de l'image…",
+      "postprocessing": "Préparation de l'image finale…",
+      "saving": "Enregistrement dans la galerie…",
+      "generating": "Démarrage…",
+      "completed": "Terminé",
+      "failed": "Échec",
+      "cancelled": "Annulé"
+    }
+  },
+  "gallery": {
+    "empty": {
+      "title": "Aucune image pour l'instant",
+      "description": "Vos images apparaissent ici avec leurs paramètres."
+    },
+    "loadMore": "Charger plus",
+    "tileLabel": "Image {{size}}",
+    "title": "Galerie",
+    "selectedCount": "{{count}} sélectionnée(s)",
+    "emptyNoModel": "Sélectionnez un modèle d'image pour commencer."
+  },
+  "viewer": {
+    "empty": "Sélectionnez une image pour l'afficher ici.",
+    "recipe": "Détails",
+    "saveAs": "Enregistrer sous…",
+    "reveal": "Afficher dans le dossier",
+    "delete": "Supprimer",
+    "deleteCount": "Supprimer {{count}}",
+    "previous": "Image précédente",
+    "next": "Image suivante",
+    "fullscreen": "Afficher en taille réelle",
+    "restore": "Restaurer ces paramètres",
+    "restoreAndLoad": "Restaurer les paramètres et changer de modèle",
+    "restored": "Paramètres restaurés dans le formulaire.",
+    "loadOffer": "Cette image a été créée avec un autre modèle. Le charger maintenant ?",
+    "copyPrompt": "Copier le prompt",
+    "promptCopied": "Prompt copié",
+    "saved": "Image enregistrée.",
+    "saveFailed": "L'image n'a pas pu être enregistrée",
+    "revealFailed": "Le dossier n'a pas pu être ouvert",
+    "details": {
+      "model": "Modèle",
+      "size": "Taille",
+      "steps": "Étapes",
+      "cfg": "CFG",
+      "guidance": "Guidage",
+      "seed": "Graine",
+      "batchSeed": "Graine du lot",
+      "sampler": "Échantillonneur",
+      "engine": "Moteur",
+      "duration": "Durée",
+      "seconds": "{{seconds}} s"
+    },
+    "useAsSource": "Utiliser comme source",
+    "useAsSourceDone": "Définie comme image source."
+  },
+  "delete": {
+    "title": "Supprimer {{count}} images ?",
+    "titleOne": "Supprimer cette image ?",
+    "description": "Les fichiers sont supprimés du dossier de sortie. Cette action ne peut pas être annulée.",
+    "confirm": "Supprimer",
+    "failed": "Les images n'ont pas pu être supprimées"
+  },
+  "confirmExceeds": {
+    "title": "Cette image ne tiendra probablement pas en mémoire",
+    "needs": "Nécessite environ {{required}} GB de mémoire ; environ {{available}} GB sont disponibles pour elle.",
+    "body": "L'ordinateur va utiliser le swap : il ralentira, l'image peut prendre très longtemps et le moteur média peut s'arrêter avant la fin. Vous pouvez l'arrêter à tout moment.",
+    "advice": "Une taille plus petite ou une quantification plus légère conviendra mieux.",
+    "confirm": "Générer quand même"
+  },
+  "errors": {
+    "actions": {
+      "install": "Installer le moteur",
+      "updateEngine": "Mettre à jour le moteur et réessayer",
+      "download": "Télécharger le modèle",
+      "openSettings": "Ouvrir les paramètres Médias",
+      "openOutputFolder": "Ouvrir le dossier de sortie",
+      "reduceSize": "Essayer 768×768",
+      "reduceUpscale": "Essayer une échelle plus petite",
+      "pickSmallerQuant": "Choisir une quantification plus légère",
+      "retry": "Réessayer",
+      "openCloud": "Ouvrir la page Cloud"
+    },
+    "ENGINE_UPDATE_REQUIRED": {
+      "title": "Mise à jour du moteur média requise",
+      "body": "Qwen-Image-2.1 nécessite un moteur média plus récent. Mettez le moteur à jour pour charger ce modèle ; les fichiers du modèle déjà téléchargés seront réutilisés."
+    },
+    "ENGINE_MISSING": {
+      "title": "Le moteur média n'est pas installé",
+      "body": "Installez stable-diffusion.cpp pour générer des images sur cet ordinateur."
+    },
+    "ENGINE_INSTALL_FAILED": {
+      "title": "Le moteur n'a pas pu être installé",
+      "body": "Le téléchargement ou la décompression a échoué. Vérifiez votre connexion et l'espace disque, puis réessayez."
+    },
+    "ENGINE_CRASHED": {
+      "title": "The renderer stopped unexpectedly",
+      "body": "Le moteur média a été réinitialisé. Utilisez une résolution plus petite, puis réessayez."
+    },
+    "MODEL_MISSING": {
+      "title": "Le fichier du modèle est introuvable",
+      "body": "Le checkpoint n'est pas sur le disque. Téléchargez-le à nouveau depuis la liste des modèles."
+    },
+    "SIDE_FILE_MISSING": {
+      "title": "Un fichier annexe est manquant",
+      "body": "Le VAE ou un encodeur de texte nécessaire à ce modèle n'est pas sur le disque. Terminez le téléchargement pour le restaurer."
+    },
+    "MODEL_LOAD_FAILED": {
+      "title": "Le modèle n'a pas pu être chargé",
+      "body": "Le moteur de rendu a refusé le checkpoint. Les détails ci-dessous en indiquent la raison."
+    },
+    "MODEL_INCOMPATIBLE": {
+      "title": "Ce modèle ne fonctionne pas avec cette version du moteur",
+      "body": "Choisissez une autre quantification ou une autre famille ; certaines versions ne peuvent pas exécuter tous les checkpoints."
+    },
+    "MODEL_NOT_LOADED": {
+      "title": "Aucun modèle d'image n'est chargé",
+      "body": "Sélectionnez un modèle et chargez-le avant de générer."
+    },
+    "OUT_OF_MEMORY": {
+      "title": "Mémoire insuffisante",
+      "body": "L'image ne tenait pas en mémoire. Une taille plus petite ou une quantification plus légère résout généralement le problème."
+    },
+    "UNSUPPORTED_BACKEND": {
+      "title": "Aucune version du moteur pour cet ordinateur",
+      "body": "Le moteur installé ne correspond pas à ce matériel. Vérifiez le moteur dans les paramètres Médias."
+    },
+    "UNSUPPORTED_WORKFLOW": {
+      "title": "Ce modèle ne peut pas faire cela",
+      "body": "Le modèle chargé ne prend pas en charge ce workflow."
+    },
+    "INVALID_DIMENSIONS": {
+      "title": "Taille d'image non prise en charge",
+      "body": "La largeur et la hauteur doivent être dans la plage du modèle et être un multiple de son pas."
+    },
+    "INVALID_REQUEST": {
+      "title": "La requête a été rejetée",
+      "body": "L'un des paramètres sort de ce que le modèle accepte."
+    },
+    "INVALID_OUTPUT": {
+      "title": "Le moteur de rendu a produit une image vide",
+      "body": "Le moteur média a terminé, mais sa sortie ne contenait aucun pixel exploitable. Atomic Chat l'a écartée au lieu d'ajouter une image blanche à votre galerie. Réessayez ou choisissez un autre modèle."
+    },
+    "JOB_BUSY": {
+      "title": "Le moteur de rendu est occupé",
+      "body": "Une autre tâche est en cours. Attendez qu'elle se termine ou arrêtez-la."
+    },
+    "JOB_NOT_FOUND": {
+      "title": "La tâche a disparu",
+      "body": "Le moteur de rendu ne connaît plus cette tâche. Il a peut-être redémarré."
+    },
+    "ENGINE_STOPPED": {
+      "title": "Le moteur média s'est arrêté",
+      "body": "Il s'est arrêté avant la fin, très probablement parce que l'ordinateur a manqué de mémoire. Réessayez ; un modèle ou une taille plus petits risquent moins de manquer de mémoire."
+    },
+    "QUEUE_FULL": {
+      "title": "Trop de tâches en file d'attente",
+      "body": "Laissez les tâches en cours se terminer avant d'en ajouter d'autres."
+    },
+    "CANCELLED": {
+      "title": "Génération arrêtée",
+      "body": "La tâche a été annulée avant la fin."
+    },
+    "DISK_FULL": {
+      "title": "Le disque est plein",
+      "body": "L'image n'a pas pu être enregistrée. Libérez de l'espace dans le dossier de sortie."
+    },
+    "BACKEND_IN_USE": {
+      "title": "Le moteur est en cours d'utilisation",
+      "body": "Déchargez le modèle avant de changer de moteur."
+    },
+    "NOT_CONFIGURED": {
+      "title": "La génération d'images n'est pas configurée",
+      "body": "Le dossier de données n'est pas encore configuré. Vérifiez les paramètres Médias."
+    },
+    "INTERNAL": {
+      "title": "Une erreur s'est produite",
+      "body": "Une erreur inattendue s'est produite dans le moteur de rendu. Les détails ci-dessous peuvent vous aider."
+    },
+    "REMOTE_NOT_CONFIGURED": {
+      "title": "Le fournisseur n'est pas connecté",
+      "body": "Connectez-le sur la page Cloud ou choisissez un autre modèle."
+    },
+    "REMOTE_AUTH_FAILED": {
+      "title": "Le fournisseur a refusé la clé",
+      "body": "Vérifiez la clé API sur la page Cloud."
+    },
+    "REMOTE_REJECTED": {
+      "title": "Le fournisseur a refusé la requête",
+      "body": "Essayez d'autres paramètres ou un autre modèle."
+    },
+    "REMOTE_CONTENT_BLOCKED": {
+      "title": "Le fournisseur a bloqué ce prompt",
+      "body": "Son filtre de sécurité a arrêté la requête. Reformulez le prompt et réessayez."
+    },
+    "REMOTE_RATE_LIMITED": {
+      "title": "Trop de requêtes",
+      "body": "Le fournisseur demande de ralentir. Patientez un instant et réessayez."
+    },
+    "REMOTE_QUOTA": {
+      "title": "Crédits épuisés",
+      "body": "Le fournisseur indique que le compte n'a plus de quota. Rechargez-le ou utilisez un autre fournisseur."
+    },
+    "REMOTE_UNAVAILABLE": {
+      "title": "Le fournisseur est indisponible",
+      "body": "Il n'a pas répondu ou a renvoyé une erreur. Réessayez plus tard."
+    },
+    "REMOTE_TIMEOUT": {
+      "title": "Le fournisseur a mis trop de temps",
+      "body": "Aucune réponse n'est arrivée à temps. Le fournisseur peut tout de même facturer la requête."
+    },
+    "REMOTE_UNSUPPORTED": {
+      "title": "Le modèle ne peut pas faire cela",
+      "body": "Choisissez un autre mode ou un autre modèle."
+    }
+  },
+  "notifications": {
+    "readyTitle": "Images prêtes",
+    "readyBody": "{{count}} nouvelles images sont dans la galerie."
+  },
+  "remote": {
+    "search": "Rechercher des modèles",
+    "noMatch": "Aucun modèle ne correspond",
+    "connect": "Ajouter des modèles cloud ou auto-hébergés",
+    "connectProvider": "Ou utiliser un fournisseur cloud ou auto-hébergé",
+    "cloud": "Cloud",
+    "selfHosted": "Auto-hébergé",
+    "otherModel": "Autre modèle",
+    "auto": "Auto",
+    "size": "Taille",
+    "aspectRatio": "Proportions",
+    "resolution": "Résolution",
+    "quality": "Qualité",
+    "background": "Arrière-plan",
+    "outputFormat": "Format de fichier",
+    "localNeedsEngine": "Les modèles sur cet appareil nécessitent le moteur média.",
+    "restoreUnavailable": "Les paramètres sont restaurés, mais ce modèle n'est plus connecté"
+  }
+}

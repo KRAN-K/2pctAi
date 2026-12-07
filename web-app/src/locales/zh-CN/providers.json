@@ -1,0 +1,172 @@
+{
+  "refreshModelsError": "提供商必须配置基本 URL 和 API 密钥才能获取模型。",
+  "refreshModelsSuccess": "从 {{provider}} 添加了 {{count}} 个新模型。",
+  "noNewModels": "未找到新模型。所有可用模型均已添加。",
+  "refreshModelsFailed": "从 {{provider}} 获取模型失败。请检查您的 API 密钥和基本 URL。",
+  "models": "模型",
+  "refreshing": "刷新中...",
+  "refresh": "刷新",
+  "import": "导入",
+  "importModelSuccess": "模型 {{provider}} 已成功导入。",
+  "importModelError": "导入模型失败：",
+  "stop": "停止",
+  "start": "开始",
+  "noModelFound": "未找到模型",
+  "noModelFoundDesc": "可用模型将在此处列出。如果您还没有任何模型，请访问中心下载。",
+  "configuration": "配置",
+  "apiEndpoint": "API 端点",
+  "testConnection": "测试连接",
+  "addModel": {
+    "title": "添加新模型",
+    "description": "向 {{provider}} 提供商添加新模型。",
+    "modelId": "模型 ID",
+    "enterModelId": "输入模型 ID",
+    "exploreModels": "查看 {{provider}} 的模型列表",
+    "addModel": "添加模型",
+    "modelExists": "模型已存在",
+    "modelExistsDesc": "请选择不同的模型 ID。"
+  },
+  "deleteModel": {
+    "title": "删除模型：{{modelId}}",
+    "description": "您确定要删除此模型吗？此操作无法撤销。",
+    "success": "模型 {{modelId}} 已被永久删除。",
+    "cancel": "取消",
+    "delete": "删除"
+  },
+  "deleteProvider": {
+    "title": "删除提供商",
+    "description": "删除此提供商及其所有模型。此操作无法撤销。",
+    "success": "提供商 {{provider}} 已被永久删除。",
+    "confirmTitle": "删除提供商：{{provider}}",
+    "confirmDescription": "您确定要删除此提供商吗？此操作无法撤销。",
+    "cancel": "取消",
+    "delete": "删除"
+  },
+  "editModel": {
+    "title": "编辑模型：{{modelId}}",
+    "description": "通过切换以下选项来配置模型功能。",
+    "capabilities": "功能",
+    "tools": "工具",
+    "vision": "视觉",
+    "proactive": "主动模式（实验性）",
+    "embeddings": "嵌入",
+    "notAvailable": "尚不可用",
+    "warning": {
+      "title": "谨慎操作",
+      "description": "修改模型功能可能会影响性能和功能。错误的设置可能导致意外行为或错误。"
+    }
+  },
+  "addProvider": "添加提供商",
+  "addOpenAIProvider": "添加 OpenAI 提供商",
+  "enterNameForProvider": "输入提供商名称",
+  "registry": {
+    "refresh": "刷新目录",
+    "refreshing": "刷新中...",
+    "lastUpdated": "最后更新：{{when}}",
+    "neverUpdated": "尚未加载",
+    "successDescription": "提供商目录已更新。",
+    "errorDescription": "无法刷新目录。正在使用缓存或内置提供商。"
+  },
+  "tensorrt": {
+    "checkAgain": "重新检查",
+    "notInstalledWindows": "尚未安装 TensorRT-LLM。安装时会按需开启 WSL，创建 Atomic Chat 专用的 WSL 发行版（内含 Docker 和 NVIDIA Container Toolkit），并下载引擎镜像。",
+    "plan": {
+      "reboot": "开启 WSL 后，Windows 可能需要重启。重启后打开 Atomic Chat，安装会自动继续。",
+      "wslDisk": "磁盘：Atomic Chat 的 WSL 发行版在 {{path}} 需要 {{required}}；可用 {{free}}。",
+      "wslDiskNoFree": "磁盘：Atomic Chat 的 WSL 发行版在 {{path}} 需要 {{required}}。",
+      "wslDiskNoPath": "磁盘：Atomic Chat 的 WSL 发行版需要 {{required}}；可用 {{free}}。",
+      "wslDiskUnknown": "磁盘：Atomic Chat 的 WSL 发行版需要 {{required}}。未报告位置和可用空间。"
+    },
+    "hostStep": {
+      "uac": {
+        "waiting": "正在等待你批准开启 WSL 的 Windows 管理员提示（UAC）…",
+        "manual": "Windows 无法在此为 Atomic Chat 显示管理员提示。请以管理员身份打开终端，运行此命令，如有提示请重启电脑，然后点击“重新检查”：",
+        "retry": "再次请求批准",
+        "running": "Windows is installing WSL. This takes several minutes and shows no window of its own; Atomic Chat continues by itself when it finishes."
+      },
+      "running": "Installing Docker and the NVIDIA Container Toolkit; this takes a few minutes, and the installation continues by itself."
+    },
+    "reboot": {
+      "title": "请重启电脑",
+      "body": "WSL 已开启，Windows 需要重启才能完成。重启后打开 Atomic Chat，安装会自动继续，无需再次同意。"
+    },
+    "phaseWindows": {
+      "preparing-host": "正在开启 WSL",
+      "preparing-environment": "正在设置 Atomic Chat 的 WSL 发行版并检查它能否识别你的 GPU"
+    },
+    "bar": {
+      "hostStep": "Approve the system password prompt. After that, Docker and the NVIDIA Container Toolkit are installed; this can take a few minutes, and the installation continues by itself.",
+      "hostStepWindows": "Approve the Windows administrator prompt (UAC). After that, Windows downloads and installs WSL; this takes several minutes with no window of its own, and the installation continues by itself.",
+      "reboot": "WSL is turned on. Restart Windows to finish; after the restart, open Atomic Chat and the installation continues by itself.",
+      "relogin": "You were added to the docker group. Sign out and sign back in for it to take effect; then open Atomic Chat and the installation continues by itself.",
+      "restartNow": "Restart now",
+      "signOutNow": "Sign out now",
+      "later": "Later",
+      "details": "Details",
+      "actionFailed": "Could not do it from here ({{error}}). Do it yourself; the installation continues afterwards."
+    }
+  },
+  "overview": {
+    "updateStatus": {
+      "noActiveBuild": "无活动构建"
+    }
+  },
+  "fastflowlm": {
+    "engine": {
+      "title": "FastFlowLM engine",
+      "notInstalled": "FastFlowLM is not installed",
+      "installDescription": "Verified FastFlowLM {{version}}, about {{size}} to download. NPU readiness is checked separately.",
+      "install": "Install {{version}}",
+      "installing": "Downloading… {{percent}}%",
+      "noBuild": "No verified FastFlowLM build is available for this computer.",
+      "installed": "FastFlowLM {{version}}",
+      "installedDescription": "Local-only engine build for AMD XDNA2. Models are installed separately by Atomic Chat.",
+      "update": "Update to {{version}}",
+      "checking": "Checking what is installed…",
+      "checkAgain": "Check again"
+    },
+    "preparation": "AMD NPU preparation",
+    "checking": "Checking the NPU…",
+    "ready": "NPU ready",
+    "blocked": "NPU preparation required",
+    "action-required": "Memory limit preparation available",
+    "checkAgain": "Check again",
+    "prepare": "Review memory limit changes",
+    "approve": "Approve and request system permission",
+    "continue": "Continue preparation",
+    "nextLoad": "Launch settings apply when the model is loaded again.",
+    "operation": {
+      "checking": "Checking the runtime account…",
+      "awaiting-consent": "Review the system changes",
+      "preparing-host": "Waiting for system authorization or the helper result",
+      "reboot-required": "Restart the computer, then continue",
+      "relogin-required": "Sign out and back in, then continue",
+      "verifying": "Verifying the runtime account…",
+      "ready": "Preparation complete",
+      "failed": "Preparation failed",
+      "cancelled": "Preparation cancelled"
+    },
+    "cancel": "Cancel preparation",
+    "account": "Runtime account: {{account}} · {{service}}",
+    "blockers": {
+      "driver-missing": "Install the AMD NPU driver, then check again.",
+      "driver-problem": "The NPU driver reports a problem. Reinstall or repair it, then restart.",
+      "driver-unknown": "The NPU driver status could not be confirmed.",
+      "xdna2-not-found": "No supported AMD XDNA2 NPU was found.",
+      "platform-unsupported": "FastFlowLM requires Windows 11 or Linux x64 with AMD XDNA2.",
+      "engine-not-installed": "Install the FastFlowLM engine first.",
+      "memlock-too-low": "The runtime memory lock limit is too low. Review the proposed change.",
+      "device-access-denied": "The runtime account cannot access the NPU device.",
+      "xrt-device-unavailable": "XRT cannot see the NPU. Follow the driver setup instructions.",
+      "probe-inconclusive": "The NPU check did not finish. Check again.",
+      "privileged-account": "Run Atomic Chat under a regular user account.",
+      "account-unknown": "The runtime account could not be confirmed.",
+      "driver-version-unconfirmed": "The installed driver version could not be confirmed.",
+      "device-busy": "The NPU is busy. Close the other NPU application, then check again."
+    },
+    "authorization": {
+      "terminal": "Complete authorization in the system terminal, then choose Continue preparation.",
+      "manual": "No automatic password prompt is available. Run this command in a terminal, then choose Continue preparation. Enter your password only in the terminal."
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "downloading": "ダウンロード中…",
+  "skip": "スキップ",
+  "localStep": {
+    "importFailed": "モデルをインポートできませんでした"
+  },
+  "backendStep": {
+    "title": "お使いの GPU 向けに llama.cpp を最適化",
+    "description": "お使いのハードウェアに合わせた高速なバックエンドをインストールできます。標準の CPU ビルドはすでに同梱されていますが、このアップグレード（オプション）を推奨します。",
+    "detecting": "ハードウェアを検出中…",
+    "recommendTitle": "推奨: {{backend}}",
+    "recommendDesc": "このデバイスで互換性のある GPU が検出されました。最適なバックエンドをダウンロードすると、ローカルモデルの推論速度が大幅に向上します。",
+    "downloadAction": "最適なバックエンドをダウンロード",
+    "stayOnCpu": "CPU のままにする",
+    "downloadingTitle": "バックエンドをダウンロード中…",
+    "downloadingDesc": "{{backend}} ビルドを取得しています。接続環境によって数分かかる場合があります。",
+    "switchingTitle": "バックエンドを切り替え中",
+    "switchingDesc": "再起動なしで {{backend}} を有効化しています…",
+    "restartTitle": "バックエンドの準備完了",
+    "restartDesc": "最適なバックエンドがダウンロードされました。次回 Atomic Chat を起動したときに有効化されます。",
+    "restartLater": "セットアップを続行",
+    "restartNow": "今すぐ再起動"
+  }
+}

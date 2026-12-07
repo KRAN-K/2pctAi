@@ -1,0 +1,54 @@
+/**
+ * Tauri Dialog Service - Desktop implementation
+ */
+
+import { invoke } from '@tauri-apps/api/core'
+import { toast } from 'sonner'
+import i18n from '@/i18n/setup'
+import type { DialogOpenOptions } from './types'
+import { DefaultDialogService } from './default'
+
+export class TauriDialogService extends DefaultDialogService {
+  async open(options?: DialogOpenOptions): Promise<string | string[] | null> {
+    try {
+      console.log('TauriDialogService: Opening dialog with options:', options)
+      if (options?.filters) {
+        console.log('TauriDialogService: File filters:', options.filters)
+        options.filters.forEach((filter, index) => {
+          console.log(
+            `TauriDialogService: Filter ${index} - Name: "${filter.name}", Extensions:`,
+            filter.extensions
+          )
+        })
+      }
+      const result = await invoke<string | string[] | null>('open_dialog', {
+        options,
+      })
+      console.log('TauriDialogService: Dialog result:', result)
+      return result
+    } catch (error) {
+      // The backend reports a picker that failed to open (it came back empty
+      // before it could be drawn); without this the click did nothing at all.
+      console.error('Error opening dialog in Tauri:', error)
+      notifyDialogFailure()
+      return null
+    }
+  }
+
+  async save(options?: DialogOpenOptions): Promise<string | null> {
+    try {
+      return await invoke<string | null>('save_dialog', { options })
+    } catch (error) {
+      console.error('Error opening save dialog in Tauri:', error)
+      notifyDialogFailure()
+      return null
+    }
+  }
+}
+
+function notifyDialogFailure() {
+  toast.error(i18n.t('common:toast.fileDialogFailed.title'), {
+    id: 'file-dialog-failed',
+    description: i18n.t('common:toast.fileDialogFailed.description'),
+  })
+}

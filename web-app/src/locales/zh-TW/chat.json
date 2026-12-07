@@ -1,0 +1,58 @@
+{
+  "agentWorkspace": {
+    "workingDirectory": "工作目錄",
+    "choose": "選擇資料夾"
+  },
+  "welcome": "嗨，你好嗎？",
+  "description": "今天我能為您做些什麼？",
+  "status": {
+    "empty": "找不到聊天"
+  },
+  "sendMessage": "傳送訊息",
+  "replyGate": {
+    "sendHint": "選擇用於回覆的模型",
+    "sendWith": "使用 {{model}} 傳送"
+  },
+  "newConversation": "新對話",
+  "clearHistory": "清除歷史記錄",
+  "activity": {
+    "actionErrors": "操作失敗：共 {{total}} 項，失敗 {{failed}} 項",
+    "completedActions": "已完成 {{count}} 項操作"
+  },
+  "temporaryChat": "臨時聊天",
+  "temporaryChatDescription": "開始一個不會儲存到聊天歷史記錄的臨時對話。",
+  "agentMode": {
+    "menuItem": "智慧代理模式",
+    "agent": "智慧代理",
+    "turnOff": "關閉智慧代理模式",
+    "providerUnavailable": "智慧代理模式需要本機模型，或已設定 API 金鑰的雲端供應商。",
+    "providerKeyMissing": "請在設定中為此供應商加入 API 金鑰後使用智慧代理模式。"
+  },
+  "agentErrors": {
+    "localModelRequired": "請先載入此模型，再執行智慧代理。",
+    "providerUnavailableDescription": "請選擇本機模型，或已設定 API 金鑰的雲端供應商。",
+    "providerKeyMissing": "請在設定中為此供應商加入 API 金鑰後重試。",
+    "localServerRequired": "以雲端模型執行智慧代理需要本機 API 伺服器，請在設定中啟動。"
+  },
+  "docCitation": {
+    "document": "文件",
+    "removedDocument": "已移除的文件",
+    "passage": "第 {{passage}} 段",
+    "passageOf": "第 {{passage}} 段，共 {{total}} 段",
+    "removedFromProject": "此文件已從專案中移除。下方是回答所依據的段落。",
+    "removedFromChat": "此文件已從對話中移除。下方是回答所依據的段落。",
+    "open": "開啟文件",
+    "showInFolder": "在資料夾中顯示",
+    "openFailed": "無法開啟 {{name}}",
+    "openFailedDescription": "檔案可能已被移動或刪除。",
+    "chipLabel": "來源：{{name}}，第 {{passage}} 段"
+  },
+  "turnRecovery": {
+    "retry": "重試",
+    "details": "詳細資訊",
+    "genericTitle": "產生回覆時發生錯誤",
+    "genericMessage": "模型在回答完成前回報了錯誤。點選重試即可重新傳送您的訊息；錯誤內容請見「詳細資訊」。",
+    "settingsRestartTitle": "設定變更後模型已重新啟動",
+    "settingsRestartMessage": "您在 {{model}} 回答時變更了設定，導致它重新啟動。點選重試即可重新傳送您的訊息。"
+  }
+}

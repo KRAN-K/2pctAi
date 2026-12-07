@@ -1,0 +1,61 @@
+{
+  "agentWorkspace": {
+    "workingDirectory": "Carpeta de trabajo",
+    "choose": "Elegir una carpeta"
+  },
+  "welcome": "Hola, ¿cómo estás?",
+  "description": "¿En qué puedo ayudarte hoy?",
+  "temporaryChat": "Chat temporal",
+  "temporaryChatDescription": "Inicia una conversación temporal que no se guardará en tu historial de chat.",
+  "status": {
+    "empty": "No se encontraron chats"
+  },
+  "sendMessage": "Enviar mensaje",
+  "replyGate": {
+    "sendHint": "Elige con qué responder",
+    "sendWith": "Enviar con {{model}}"
+  },
+  "newConversation": "Nueva conversación",
+  "clearHistory": "Borrar historial",
+  "activity": {
+    "actionErrors": "Acciones con errores: {{failed}} de {{total}}",
+    "completedActions": "{{count}} acciones completadas",
+    "completedActions_one": "{{count}} acción completada",
+    "completedActions_many": "{{count}} acciones completadas",
+    "completedActions_other": "{{count}} acciones completadas"
+  },
+  "agentMode": {
+    "menuItem": "Modo agente",
+    "agent": "Agente",
+    "turnOff": "Desactivar el modo agente",
+    "providerUnavailable": "El modo agente necesita un modelo local o un proveedor en la nube con clave de API.",
+    "providerKeyMissing": "Añade una clave de API para este proveedor en Ajustes para usar el modo agente."
+  },
+  "agentErrors": {
+    "localModelRequired": "Carga este modelo antes de iniciar una ejecución del agente.",
+    "providerUnavailableDescription": "Elige un modelo local o un proveedor en la nube con clave de API.",
+    "providerKeyMissing": "Añade una clave de API para este proveedor en Ajustes e inténtalo de nuevo.",
+    "localServerRequired": "El modo agente con un modelo en la nube necesita el servidor API local. Inícialo en Ajustes."
+  },
+  "docCitation": {
+    "document": "Documento",
+    "removedDocument": "Documento eliminado",
+    "passage": "Fragmento {{passage}}",
+    "passageOf": "Fragmento {{passage}} de {{total}}",
+    "removedFromProject": "Este documento se eliminó del proyecto. Abajo está el fragmento en el que se basó la respuesta.",
+    "removedFromChat": "Este documento se eliminó del chat. Abajo está el fragmento en el que se basó la respuesta.",
+    "open": "Abrir documento",
+    "showInFolder": "Mostrar en la carpeta",
+    "openFailed": "No se pudo abrir {{name}}",
+    "openFailedDescription": "Es posible que el archivo se haya movido o eliminado.",
+    "chipLabel": "Fuente: {{name}}, fragmento {{passage}}"
+  },
+  "turnRecovery": {
+    "retry": "Reintentar",
+    "details": "Detalles",
+    "genericTitle": "Error al generar la respuesta",
+    "genericMessage": "El modelo informó de un error antes de terminar la respuesta. Reintenta para enviar tu mensaje de nuevo; el mensaje de error está en Detalles.",
+    "settingsRestartTitle": "El modelo se reinició tras un cambio de configuración",
+    "settingsRestartMessage": "Tu cambio de configuración reinició {{model}} mientras respondía. Reintenta para enviar tu mensaje de nuevo."
+  }
+}
