@@ -8,8 +8,19 @@
   },
   "app": {
     "security": {
-      "capabilities": ["mobile"]
-    }
+      "capabilities": [
+        "mobile"
+      ]
+    },
+    "windows": [
+      {
+        "label": "main",
+        "title": "2%Ai+",
+        "fullscreen": false,
+        "resizable": true,
+        "visible": true
+      }
+    ]
   },
   "plugins": {},
   "bundle": {
