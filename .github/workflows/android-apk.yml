@@ -11,6 +11,7 @@ jobs:
     timeout-minutes: 120
     env:
       IS_CLEAN: "true"
+      YARN_ENABLE_IMMUTABLE_INSTALLS: "false"
       CARGO_PROFILE_RELEASE_LTO: "off"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "4"
       CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -30,7 +31,7 @@ jobs:
         with: { targets: aarch64-linux-android }
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: src-tauri }
-      - run: corepack enable && yarn install --immutable
+      - run: corepack enable && yarn install
       - run: yarn build:core && yarn build:extensions
       - run: yarn build:icon && yarn copy:assets:mobile
       - name: Init Android project
