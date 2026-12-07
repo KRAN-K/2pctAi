@@ -27,9 +27,6 @@ jobs:
       CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO: "off"
     steps:
       - uses: actions/checkout@v4
-      - name: Prefer Windows bsdtar over Git Bash GNU tar
-        shell: pwsh
-        run: Add-Content -Path $env:GITHUB_PATH -Value "C:\Windows\System32"
       - name: Resolve version
         run: |
           V="${{ inputs.version }}"
@@ -46,7 +43,13 @@ jobs:
         with: { workspaces: src-tauri }
       - run: corepack enable && yarn install
       - run: yarn build:tauri:plugin:api && yarn build:core && yarn build:extensions
-      - run: yarn download:bin && yarn download:core
+      - name: Download sidecar binaries and core (PowerShell, because Git Bash tar breaks on drive paths)
+        shell: pwsh
+        run: |
+          yarn download:bin
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          yarn download:core
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Download upstream llama.cpp CPU backend
         run: |
           set -euo pipefail
