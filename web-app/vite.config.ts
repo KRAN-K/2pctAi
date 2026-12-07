@@ -184,6 +184,8 @@ export default defineConfig(({ mode }) => {
     // never shipped). Dev/local builds keep the default (no maps).
     build: {
       sourcemap: sentryUpload ? true : false,
+      // Older Android System WebViews (common on Android boxes) need a lower target.
+      target: process.env.IS_ANDROID ? ['es2019', 'chrome70'] : undefined,
     },
 
     // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
