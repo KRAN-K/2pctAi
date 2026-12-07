@@ -1,0 +1,36 @@
+{
+  "productName": "2%Atomic",
+  "mainBinaryName": "2%Atomic",
+  "identifier": "com.twopercent.atomic",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "2%Atomic",
+        "width": 1200,
+        "minWidth": 1024,
+        "height": 800,
+        "minHeight": 740,
+        "resizable": true,
+        "fullscreen": false,
+        "center": true,
+        "visible": false,
+        "hiddenTitle": true,
+        "transparent": false,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "windowEffects": {
+          "effects": [
+            "fullScreenUI",
+            "mica",
+            "tabbed",
+            "blur",
+            "acrylic"
+          ],
+          "state": "active"
+        },
+        "dragDropEnabled": true
+      }
+    ]
+  }
+}

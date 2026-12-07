@@ -1,0 +1,77 @@
+name: Build Windows EXE (2%Atomic)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, written like 1-0, 1-1, 2-0 (installer becomes 2pctAtomic-v1-0-setup.exe)"
+        required: true
+        default: "1-0"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      IS_CLEAN: "true"
+      YARN_ENABLE_IMMUTABLE_INSTALLS: "false"
+      CARGO_PROFILE_RELEASE_LTO: "thin"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO: "off"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve version
+        run: |
+          V="${{ inputs.version }}"
+          case "$V" in [0-9]*-[0-9]*) ;; *) echo "Version must look like 1-0"; exit 1;; esac
+          echo "VER=$V" >> "$GITHUB_ENV"
+          echo "SEMVER=${V%%-*}.${V#*-}.0" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install Pillow
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - run: corepack enable && yarn install
+      - run: yarn build:tauri:plugin:api && yarn build:core && yarn build:extensions
+      - run: yarn download:bin && yarn download:core
+      - name: Download upstream llama.cpp CPU backend
+        run: |
+          set -euo pipefail
+          DIR="src-tauri/resources/llamacpp-backend-upstream"
+          rm -rf "$DIR"; mkdir -p "$DIR"
+          eval "$(node scripts/resolve-upstream-backend.mjs --backend win-cpu-x64)"
+          echo "$TAG" > "$DIR/version.txt"; echo "$BACKEND" > "$DIR/backend.txt"
+          curl -fSL --retry 5 --retry-delay 3 "$URL" -o /tmp/llama.zip
+          unzip -o -q /tmp/llama.zip -d "$DIR"
+          if [ ! -f "$DIR/build/bin/llama-server.exe" ] && [ -f "$DIR/llama-server.exe" ]; then
+            mkdir -p "$DIR/build/bin"
+            find "$DIR" -maxdepth 1 -type f ! -name version.txt ! -name backend.txt -exec mv {} "$DIR/build/bin/" \;
+          fi
+      - run: yarn build:icon && yarn copy:assets:tauri
+      - name: Build installer
+        run: |
+          yarn tauri build --bundles nsis --config src-tauri/tauri.2atomic.conf.json --config "{\"version\":\"$SEMVER\"}"
+      - name: Collect installer
+        run: |
+          F=$(find src-tauri/target/release/bundle/nsis -name "*-setup.exe" | head -1)
+          echo "Found: $F"
+          cp "$F" "2pctAtomic-v$VER-setup.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 2pctAtomic-v${{ env.VER }}-windows
+          path: 2pctAtomic-v${{ env.VER }}-setup.exe
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "win-v$VER" "2pctAtomic-v$VER-setup.exe" --title "2%Atomic (Windows) v$VER" --notes "Windows installer v$VER" --target "$GITHUB_SHA" || gh release upload "win-v$VER" "2pctAtomic-v$VER-setup.exe" --clobber
