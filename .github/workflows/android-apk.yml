@@ -51,6 +51,8 @@ jobs:
         run: |
           sed -i "0,/\"version\": \"[^\"]*\"/s//\"version\": \"$SEMVER\"/" src-tauri/tauri.conf.json
           yarn tauri android init --ci
+          MAJOR=${VER%%-*}; MINOR=${VER#*-}
+          printf 'tauri.android.versionName=%s\ntauri.android.versionCode=%s\n' "$MAJOR.$MINOR" "$((MAJOR*1000+MINOR))" > src-tauri/gen/android/app/tauri.properties
           sed -i 's#<string name="app_name">.*</string>#<string name="app_name">2%Ai+</string>#' src-tauri/gen/android/app/src/main/res/values/strings.xml
       - name: Build APK
         run: yarn tauri android build --apk --target aarch64 -f mobile -- --no-default-features
