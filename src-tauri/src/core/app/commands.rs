@@ -324,6 +324,13 @@ pub fn get_configuration_file_path<R: Runtime>(app_handle: tauri::AppHandle<R>) 
     let app_path = app_handle.path().app_data_dir().unwrap_or_else(|err| {
         log::error!("Failed to get app data directory: {err}. Using home directory instead.");
 
+        // Android: the path plugin can be asked before the activity has
+        // registered it, and there is no HOME. The app's private data folder
+        // is a fixed location derived from the application id.
+        #[cfg(target_os = "android")]
+        return PathBuf::from(format!("/data/user/0/{}", app_handle.config().identifier));
+
+        #[cfg(not(target_os = "android"))]
         let home_dir = std::env::var(if cfg!(target_os = "windows") {
             "USERPROFILE"
         } else {
@@ -331,6 +338,7 @@ pub fn get_configuration_file_path<R: Runtime>(app_handle: tauri::AppHandle<R>) 
         })
         .expect("Failed to determine the home directory");
 
+        #[cfg(not(target_os = "android"))]
         PathBuf::from(home_dir)
     });
 
