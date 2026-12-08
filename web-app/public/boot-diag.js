@@ -6,6 +6,11 @@
   window.addEventListener('error', function (e) {
     add('ERROR: ' + (e.message || 'error') + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno : ''))
   })
+  // Resource load errors do not bubble: capture them on the way down.
+  window.addEventListener('error', function (e) {
+    var t = e.target
+    if (t && t !== window && (t.src || t.href)) add('RESOURCE FAILED: ' + (t.src || t.href))
+  }, true)
   window.addEventListener('unhandledrejection', function (e) {
     add('REJECTION: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason))
   })
@@ -36,5 +41,17 @@
       '\nloader present: ' + !!document.getElementById('initial-loader') +
       '\n\n' + navigator.userAgent + '\n\n' + (logs.join('\n\n') || 'No JS errors captured.')
     document.body.appendChild(d)
+    // Test-load the main module and report exactly what happens.
+    var m = document.querySelector('script[type=module][src]')
+    if (m) {
+      var src = m.getAttribute('src')
+      fetch(src).then(function (r) {
+        return r.text().then(function (t) {
+          d.textContent += '\n\nmodule ' + src + '\nfetch status ' + r.status + ' type ' + r.headers.get('content-type') + ' bytes ' + t.length + '\nstart: ' + t.slice(0, 80).replace(/\n/g, ' ')
+        })
+      }).catch(function (err) { d.textContent += '\n\nfetch of ' + src + ' failed: ' + err })
+      import(src).then(function () { d.textContent += '\n\nimport() succeeded' })
+        .catch(function (err) { d.textContent += '\n\nimport() failed: ' + (err && (err.stack || err.message) || err) })
+    } else { d.textContent += '\n\nNo module script tag found in the page.' }
   }, 7000)
 })()
