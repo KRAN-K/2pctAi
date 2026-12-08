@@ -54,6 +54,7 @@ jobs:
           MAJOR=${VER%%-*}; MINOR=${VER#*-}
           printf 'tauri.android.versionName=%s\ntauri.android.versionCode=%s\n' "$MAJOR.$MINOR" "$((MAJOR*1000+MINOR))" > src-tauri/gen/android/app/tauri.properties
           sed -i 's#<string name="app_name">.*</string>#<string name="app_name">2%Ai+</string>#' src-tauri/gen/android/app/src/main/res/values/strings.xml
+          sed -i 's#android:configChanges="[^"]*"#android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|fontScale|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender"#' src-tauri/gen/android/app/src/main/AndroidManifest.xml
       - name: Build APK
         run: yarn tauri android build --apk --target aarch64 -f mobile -- --no-default-features
       - name: Sign APK
